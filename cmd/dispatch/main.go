@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
+	"github.com/iafelix/agent-dispatch/internal/updater"
 )
 
 const (
@@ -27,6 +29,20 @@ var version = "dev"
 
 // exit is a variable so a test can run main without ending the test process.
 var exit = os.Exit
+
+var checkForUpdate = updater.CheckAndUpdate
+var restartSelf = restart
+var executablePath = os.Executable
+var execProcess = syscall.Exec
+var listenTCP = net.Listen
+
+func restart() error {
+	executable, err := executablePath()
+	if err != nil {
+		return fmt.Errorf("locate updated executable: %w", err)
+	}
+	return execProcess(executable, os.Args, os.Environ())
+}
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
