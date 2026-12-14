@@ -98,7 +98,7 @@ Small tasks skip the architect stage unless it is enabled. A `large` task gets a
 
 ## Rendering safety
 
-Lessons from the Paperclip `{id}` badge bug: agent text is untrusted. The UI renders agent output as plain Markdown and never auto-links placeholders such as `{id}`, `<id>` or `:id`. Links come only from structured fields.
+A known class of bug: placeholder text such as `{id}` in agent output gets rendered as a broken link or badge. Agent text is untrusted. The UI renders agent output as plain Markdown and never auto-links placeholders such as `{id}`, `<id>` or `:id`. Links come only from structured fields.
 
 ## Failure handling
 
@@ -171,12 +171,12 @@ Keyboard-driven approvals, accessibility checks in CI, a Playwright smoke test, 
 
 ## Success metrics and decision point
 
-Compared against Paperclip on the same tasks: cost per task, time to approval, failure and rework rate, and the share of tasks that finish without manual repair. Milestone 2.5 runs one real task end to end through a stub UI. If it is not clearly better or cheaper, stop before building the rest.
+Compared against a plain skills-and-subagents workflow on the same tasks: cost per task, time to approval, failure and rework rate, and the share of tasks that finish without manual repair. Milestone 2.5 runs one real task end to end through a stub UI. If it is not clearly better or cheaper, stop before building the rest.
 
 ## Open checks
 
 - Confirm that the Copilot, Claude and Codex CLI terms allow headless use under the account in use, especially a work license.
-- Verify what the pr-observer code offers for reuse before copying anything.
+- Check the license of any code considered for reuse before copying it.
 - Decide whether Sonar is used for this private repo, and at what cost.
 
 ## Engineering baseline
@@ -255,7 +255,7 @@ Documentation
 1. Store (WAL, numbered migrations, backup), versioned stage records with staleness rules, the outbox, the state machine, repo config and a `status` CLI.
 2. Engine runner, worktree lifecycle, budgets and recovery. Starts with the usage-reporting spike and the sandbox and limits.
 
-2.5. Decision point: one real task end to end through a stub UI, measured against Paperclip.
+2.5. Decision point: one real task end to end through a stub UI, measured against the current manual workflow.
 3. Minimal UI over the HTTP and SSE API: task list, pending approvals inbox, stage view with diff, approve, request changes, edit, reject, live logs.
 4. Intake and sizing.
 5. Task creation against ADO, GitHub and GitLab with preview and approval.
