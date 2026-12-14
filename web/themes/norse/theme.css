@@ -1,0 +1,28 @@
+:root {
+  color-scheme: dark;
+  --ad-bg: #080F19;
+  --ad-sidebar: #0B1421;
+  --ad-surface: #111C2B;
+  --ad-elevated: #192638;
+  --ad-border: #2B3B50;
+  --ad-primary: #38BDF8;
+  --ad-primary-hover: #7DD3FC;
+  --ad-secondary: #CBD5E1;
+  --ad-text: #F1F5F9;
+  --ad-text-secondary: #94A3B8;
+  --ad-muted: #64748B;
+  --ad-success: #34D399;
+  --ad-warning: #FBBF24;
+  --ad-error: #F87171;
+  --ad-info: #60A5FA;
+  --ad-odin: #A78BFA;
+  --ad-mimir: #2DD4BF;
+  --ad-thor: #F59E0B;
+  --ad-loki: #84CC16;
+  --ad-tyr: #F87171;
+  --ad-heimdall: #FACC15;
+  --ad-saga: #F472B6;
+  --ad-fenrir: #38BDF8;
+  --ad-brokkr: #FB923C;
+  --ad-freya: #A78BFA;
+}

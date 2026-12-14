@@ -1,0 +1,43 @@
+# Build output
+/dispatch
+/cmd/dispatch/dispatch
+/dist/
+/bin/
+/coverage.out
+coverage/
+
+# Local data: database, worktrees, caches and run logs
+/data/
+/worktrees/
+/tmp/
+.cache/
+scratch/
+*.db
+*.db-wal
+*.db-shm
+
+# Per-instance config and secrets. Copy from config.yaml.example.
+/config.yaml
+.env
+.env.*
+!.env.example
+
+# Web
+node_modules/
+web/dist/
+web/coverage/
+*.tsbuildinfo
+.vite/
+
+# Agent and design state stay local
+/handoff/
+/.omc/
+/AGENTS.local.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# Editor and OS
+.vscode/
+/.idea/
+.DS_Store
+._*

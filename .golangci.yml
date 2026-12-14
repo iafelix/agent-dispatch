@@ -1,0 +1,43 @@
+version: "2"
+
+# Bug-catching linters only, no style-refactor suggestions.
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - revive
+    - exhaustive
+    - forbidigo
+  settings:
+    revive:
+      rules:
+        - name: flag-parameter
+    exhaustive:
+      default-signifies-exhaustive: false
+    staticcheck:
+      checks:
+        - all
+        - -QF1001
+        - -QF1002
+        - -S1016
+    errcheck:
+      exclude-functions:
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - fmt.Fprintf
+        - (net/http.ResponseWriter).Write
+        - os.Remove
+        - os.RemoveAll
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+
+# Show every finding: the default caps hide duplicates.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
