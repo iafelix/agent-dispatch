@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,10 +27,32 @@ type Spec struct {
 	Env []string
 	// KeepEnv names variables that survive credential stripping, for a CLI that needs its own.
 	KeepEnv []string
+	// AllowEnv, when set, switches to an allowlist: only these parent variables are passed,
+	// and credentials are still stripped unless named in KeepEnv.
+	AllowEnv []string
+	// Limits caps CPU time and the size of any file the run writes.
+	Limits Limits
 	// Timeout is the wall-clock limit and is required.
 	Timeout        time.Duration
 	MaxOutputBytes int
 }
+
+// DefaultAllowEnv is the minimal environment a CLI needs to start: no tokens, no proxies, no editor state.
+var DefaultAllowEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL"}
+
+// Limits are per-process resource caps. A zero value means no cap.
+type Limits struct {
+	CPUSeconds   int
+	MaxFileBytes int64
+}
+
+// limitWrapper sets the caps in a shell and then replaces itself with the real command,
+// so the process group, signals and exit code are the command's own.
+const limitWrapper = `ulimit -t "$1" && ulimit -f "$2" && shift 2 && exec "$@"`
+
+// fileBlockBytes is the larger of the block sizes shells use for ulimit -f (bash counts 1024,
+// dash 512), so the cap is a ceiling and can be lower than asked, never higher.
+const fileBlockBytes = 1024
 
 // Result is the outcome of a run that started.
 type Result struct {
@@ -64,9 +87,13 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	runCtx, stop := context.WithTimeout(ctx, spec.Timeout)
 	defer stop()
 
-	cmd := exec.CommandContext(runCtx, spec.Command, spec.Args...)
+	if spec.Limits.CPUSeconds < 0 || spec.Limits.MaxFileBytes < 0 {
+		return Result{}, errors.New("engine: limits must not be negative")
+	}
+	command, args := withLimits(spec)
+	cmd := exec.CommandContext(runCtx, command, args...)
 	cmd.Dir = spec.Dir
-	cmd.Env = append(SanitizedEnv(os.Environ(), spec.KeepEnv), spec.Env...)
+	cmd.Env = append(runEnv(spec), spec.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Kill the whole group so children the agent started cannot outlive the run.
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -97,6 +124,40 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		res.ExitCode = -1
 	}
 	return res, nil
+}
+
+func runEnv(spec Spec) []string {
+	env := os.Environ()
+	if spec.AllowEnv != nil {
+		allowed := map[string]bool{}
+		for _, n := range spec.AllowEnv {
+			allowed[n] = true
+		}
+		kept := make([]string, 0, len(spec.AllowEnv))
+		for _, kv := range env {
+			if name, _, _ := strings.Cut(kv, "="); allowed[name] {
+				kept = append(kept, kv)
+			}
+		}
+		env = kept
+	}
+	return SanitizedEnv(env, spec.KeepEnv)
+}
+
+func withLimits(spec Spec) (string, []string) {
+	l := spec.Limits
+	if l.CPUSeconds == 0 && l.MaxFileBytes == 0 {
+		return spec.Command, spec.Args
+	}
+	cpu, blocks := "unlimited", "unlimited"
+	if l.CPUSeconds > 0 {
+		cpu = strconv.Itoa(l.CPUSeconds)
+	}
+	if l.MaxFileBytes > 0 {
+		blocks = strconv.FormatInt((l.MaxFileBytes+fileBlockBytes-1)/fileBlockBytes, 10)
+	}
+	args := append([]string{"-c", limitWrapper, "sh", cpu, blocks, spec.Command}, spec.Args...)
+	return "/bin/sh", args
 }
 
 // SanitizedEnv returns env without credentials, except for names in keep.

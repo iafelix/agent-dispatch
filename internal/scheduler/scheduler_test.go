@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/budget"
+	"github.com/iafelix/agent-dispatch/internal/engine"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/runs"
 	"github.com/iafelix/agent-dispatch/internal/store"
@@ -271,5 +272,41 @@ func TestParallelJobsCannotBothPassACap(t *testing.T) {
 	wg.Wait()
 	if (errs[0] == nil) == (errs[1] == nil) {
 		t.Fatalf("exactly one job must run: %v, %v", errs[0], errs[1])
+	}
+}
+
+func TestDoGivesTheAgentOnlyTheAllowlistedEnvironment(t *testing.T) {
+	t.Setenv("GH_TOKEN", "secret")
+	t.Setenv("UNLISTED_VAR", "leak")
+	envFile := filepath.Join(t.TempDir(), "env")
+	cmd, _ := fakeCopilot(t, `echo "[$GH_TOKEN][$UNLISTED_VAR][$HOME]" > `+envFile)
+	f := newFixture(t, Config{Command: cmd, Workers: 1}, budget.Limits{})
+	if _, err := f.s.Do(context.Background(), f.job()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(envFile)
+	if strings.Contains(string(got), "secret") || strings.Contains(string(got), "leak") {
+		t.Fatalf("environment leaked: %s", got)
+	}
+	if strings.TrimSpace(string(got)) == "[][][]" {
+		t.Fatal("HOME must be passed so the CLI can find its login")
+	}
+}
+
+func TestDoAppliesResourceLimits(t *testing.T) {
+	dir := t.TempDir()
+	cmd := filepath.Join(dir, "busy")
+	if err := os.WriteFile(cmd, []byte("#!/bin/sh\nwhile :; do :; done\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, Config{Command: cmd, Workers: 1, Limits: engine.Limits{CPUSeconds: 1}}, budget.Limits{})
+	job := f.job()
+	job.Timeout = 30 * time.Second
+	out, err := f.s.Do(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != runs.StatusFailed {
+		t.Fatalf("status = %s", out.Status)
 	}
 }

@@ -120,3 +120,92 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 }
+
+func TestRunAllowlistPassesOnlyListedVariables(t *testing.T) {
+	t.Setenv("KEEP_ME", "kept")
+	t.Setenv("DROP_ME", "dropped")
+	res, err := Run(context.Background(), Spec{
+		Command:  fake(t, `echo "[$KEEP_ME][$DROP_ME][$EXPLICIT]"`),
+		AllowEnv: []string{"KEEP_ME", "PATH"},
+		Env:      []string{"EXPLICIT=yes"},
+		Timeout:  5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(res.Stdout); got != "[kept][][yes]" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestRunAllowlistStillStripsCredentials(t *testing.T) {
+	t.Setenv("GH_TOKEN", "secret")
+	res, err := Run(context.Background(), Spec{
+		Command:  fake(t, `echo "[$GH_TOKEN]"`),
+		AllowEnv: []string{"GH_TOKEN", "PATH"},
+		Timeout:  5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(res.Stdout); got != "[]" {
+		t.Fatalf("credential leaked through the allowlist: %q", got)
+	}
+}
+
+func TestRunCPULimitStopsABusyProcess(t *testing.T) {
+	start := time.Now()
+	res, err := Run(context.Background(), Spec{
+		Command: fake(t, `while :; do :; done`),
+		Limits:  Limits{CPUSeconds: 1},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TimedOut || res.ExitCode == 0 {
+		t.Fatalf("expected the CPU limit to stop it, got %+v", res)
+	}
+	if time.Since(start) > 15*time.Second {
+		t.Fatal("CPU limit did not stop the process promptly")
+	}
+}
+
+func TestRunFileSizeLimitStopsALargeWrite(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "big")
+	res, err := Run(context.Background(), Spec{
+		Command: fake(t, `head -c 2000000 /dev/zero > `+out),
+		Limits:  Limits{MaxFileBytes: 100000},
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode == 0 {
+		t.Fatalf("expected a failure, got %+v", res)
+	}
+	if info, err := os.Stat(out); err != nil || info.Size() > 101024 {
+		t.Fatalf("file size = %v, err = %v", info, err)
+	}
+}
+
+func TestRunWithLimitsKeepsArgumentsIntact(t *testing.T) {
+	res, err := Run(context.Background(), Spec{
+		Command: fake(t, `printf '%s|%s' "$1" "$2"`),
+		Args:    []string{"two words", `quote'"s`},
+		Limits:  Limits{CPUSeconds: 5, MaxFileBytes: 1 << 20},
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stdout != `two words|quote'"s` {
+		t.Fatalf("stdout = %q", res.Stdout)
+	}
+}
+
+func TestRunRejectsNegativeLimits(t *testing.T) {
+	if _, err := Run(context.Background(), Spec{Command: fake(t, "true"), Limits: Limits{CPUSeconds: -1}, Timeout: time.Second}); err == nil {
+		t.Fatal("expected error")
+	}
+}

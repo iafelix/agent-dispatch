@@ -24,6 +24,10 @@ type Config struct {
 	Workers int
 	// KeepEnv names credential variables the CLI needs, such as its own login token.
 	KeepEnv []string
+	// AllowEnv is the allowlist passed to the agent. Nil means engine.DefaultAllowEnv plus KeepEnv.
+	AllowEnv []string
+	// Limits caps each run's CPU time and the size of files it writes.
+	Limits engine.Limits
 }
 
 // Job is one agent run for one task stage.
@@ -104,9 +108,11 @@ func (s *Scheduler) execute(ctx context.Context, id int64, job Job) (Outcome, er
 		Args: engine.CopilotArgs(engine.CopilotOptions{
 			Prompt: job.Prompt, Model: job.Model, MaxCredits: s.guard.RunCreditCap(), UsageFile: usageFile,
 		}),
-		Dir:     job.Dir,
-		KeepEnv: s.cfg.KeepEnv,
-		Timeout: job.Timeout,
+		Dir:      job.Dir,
+		KeepEnv:  s.cfg.KeepEnv,
+		AllowEnv: s.allowEnv(),
+		Limits:   s.cfg.Limits,
+		Timeout:  job.Timeout,
 	})
 	if err != nil {
 		return s.fail(id, err)
@@ -120,6 +126,13 @@ func (s *Scheduler) execute(ctx context.Context, id int64, job Job) (Outcome, er
 		return out, err
 	}
 	return out, nil
+}
+
+func (s *Scheduler) allowEnv() []string {
+	if s.cfg.AllowEnv != nil {
+		return s.cfg.AllowEnv
+	}
+	return append(append([]string{}, engine.DefaultAllowEnv...), s.cfg.KeepEnv...)
 }
 
 // fail closes a run that never produced a result, then reports the cause.
