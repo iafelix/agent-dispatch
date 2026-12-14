@@ -120,12 +120,22 @@ A known class of bug: placeholder text such as `{id}` in agent output gets rende
 
 Roles
 - A role is configuration: name, avatar, role prompt, model, stage, allowed tools and permissions. Go maps stages to roles, and nothing in the engine depends on a role name.
-- The default set is Norse: Odin (orchestrator, intake and planning), Mimir (architect), Thor (backend code), Loki (frontend code), Tyr (QA and review), Saga (documentation) and Heimdall (security). Fenrir (CEO) is not needed and is left out.
+- The default set is Norse:
+  - Odin (CTO): orchestrates, sizes and plans, and owns the task until it is merged.
+  - Freya (product manager): intake, requirements, acceptance criteria and the ADO card drafts.
+  - Mimir (architect): design per task.
+  - Thor (backend) and Loki (frontend): code.
+  - Tyr (QA): tests and review.
+  - Saga (technical writer): documentation.
+  - Brokkr (DevOps): CI, pipeline and release changes, and the merge watch.
+  - Heimdall (security): optional risk gate.
+  - Fenrir (CEO): a human-facing summary role for priorities, budget and the pending-approvals digest. It never touches code or trackers.
 - Heimdall is an optional gate that Go triggers from deterministic risk signals: auth, exec or shell, network, file permissions and dependency changes. It is never an agent-to-agent call.
 - Role prompts are plain text files embedded in the binary and overridable per repo. Prompts are written for this app, not copied from another tool.
 
 Theming
 - The UI uses design tokens as CSS variables (colors, radius, type, spacing) and a theme is one CSS file plus an avatar set. The default `norse` theme is an adapted version of an existing theme, rewritten against this UI's own markup.
+- The emblem (`emblem.png`) is the brand mark for the header and the login screen. The favicon stays a human avatar.
 - Role avatars show on every stage and gate, for example "Mimir proposes design v3". Light and dark modes, and a high-contrast check in CI.
 - Assets are small, optimized and embedded in the binary. Before bundling, confirm each avatar and emblem is owned or licensed for publication, and record the source in `assets/README.md`. Generated images are used only if their terms allow it. Assets carry neutral file names.
 - Themes are never able to hide approval controls or change their meaning: a test checks that gates stay visible and contrast stays above the accessibility minimum.
