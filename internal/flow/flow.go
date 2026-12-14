@@ -247,8 +247,12 @@ func registerRepo(ctx context.Context, db *sql.DB, path string) (string, error) 
 	if out, err := exec.CommandContext(ctx, "git", "-C", path, "rev-parse", "--show-toplevel").CombinedOutput(); err != nil {
 		return "", fmt.Errorf("flow: %s is not a git repository: %s", path, strings.TrimSpace(string(out)))
 	}
-	id := repoIDPattern.ReplaceAllString(filepath.Base(path), "-")
-	_, err := db.ExecContext(ctx, `INSERT INTO repos(id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING`, id, id)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	id := repoIDPattern.ReplaceAllString(filepath.Base(abs), "-")
+	_, err = db.ExecContext(ctx, `INSERT INTO repos(id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING`, id, id)
 	return id, err
 }
 
