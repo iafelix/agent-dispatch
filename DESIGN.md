@@ -163,6 +163,8 @@ A per-repo config file records: tracker type and project, default branch, branch
 ## Cost and usage accuracy
 
 - Milestone 2 starts with a spike that checks what token and cost data each engine CLI reports. Where it reports none, budgets fall back to estimates plus hard limits on wall-clock time and call count, and the UI labels the numbers as estimates.
+- Spike result for the Copilot CLI (1.0.125, one trivial headless run): `--usage-output-file <path>` writes final usage JSON with AI credits, premium requests, and input, output, cache and reasoning tokens per model and per agent, so Go reads usage from that file instead of parsing the event stream. `--max-ai-credits` is a hard per-session cap, with a minimum of 30 credits. `--output-format json` streams JSONL events and ends with a `result` event that carries exit code, session ID, premium requests and durations. `--secret-env-vars` removes named variables from shell and MCP environments. Not yet checked: whether the cap stops a run mid-turn or only between turns, and the exact shape when a run fails or is cancelled.
+- Claude and Codex CLIs are not installed on this machine, so their usage reporting is unverified and stays an open check. Until then they use the estimate fallback above.
 - Rate limits and quota exhaustion are detected, trigger backoff, and pause new runs. A configured fallback model is used only after approval. A daily spend alert and a global pause and emergency stop are always available.
 
 ## Merge-time behavior
@@ -201,7 +203,7 @@ Compared against a plain skills-and-subagents workflow on the same tasks: cost p
 
 - Confirm that the Copilot, Claude and Codex CLI terms allow headless use under the account in use, especially a work license.
 - Check the license of any code considered for reuse before copying it.
-- Decide whether Sonar is used for this private repo, and at what cost.
+- Decide whether Sonar is used for this repository, and at what cost.
 
 ## Engineering baseline
 
