@@ -391,3 +391,15 @@ func TestARelativeRootIsResolvedAgainstTheCallersDirectory(t *testing.T) {
 		t.Fatalf("files = %v, err = %v", files, err)
 	}
 }
+
+func TestRunCappedStopsGitOnceTheLimitIsPassed(t *testing.T) {
+	_, repo := newRepo(t)
+	out, truncated, err := runCapped(context.Background(), repo, 10, "log", "--format=%H%n%H%n%H")
+	if err != nil || !truncated || len(out) != 10 {
+		t.Fatalf("out = %q, truncated = %v, err = %v", out, truncated, err)
+	}
+	out, truncated, err = runCapped(context.Background(), repo, 1<<20, "rev-parse", "HEAD")
+	if err != nil || truncated || len(out) != 41 {
+		t.Fatalf("an output within the limit must be kept whole: %q, %v, %v", out, truncated, err)
+	}
+}

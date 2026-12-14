@@ -179,15 +179,46 @@ func (m *Manager) Diff(ctx context.Context, path string) (DiffResult, error) {
 	if _, err := run(ctx, path, "add", "--intent-to-add", "--all"); err != nil {
 		return DiffResult{}, err
 	}
-	patch, err := run(ctx, path, "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv")
+	patch, truncated, err := runCapped(ctx, path, MaxPatchBytes, "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv")
 	if err != nil {
 		return DiffResult{}, err
 	}
-	res := DiffResult{Files: files, Patch: patch}
-	if len(patch) > MaxPatchBytes {
-		res.Patch, res.Truncated = patch[:MaxPatchBytes], true
+	return DiffResult{Files: files, Patch: patch, Truncated: truncated}, nil
+}
+
+// runCapped keeps at most limit bytes of output and stops git as soon as there is more, so a
+// huge change never has to fit in memory.
+func runCapped(ctx context.Context, repo string, limit int, args ...string) (string, bool, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := &capWriter{limit: limit, stop: cancel}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+	cmd.Stdout, cmd.Stderr = out, &stderr
+	if err := cmd.Run(); err != nil && !out.over {
+		return "", false, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
-	return res, nil
+	return out.buf.String(), out.over, nil
+}
+
+// capWriter accepts every write but stores only the first limit bytes, and calls stop once it
+// has seen more than that.
+type capWriter struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+	stop  func()
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if room := w.limit - w.buf.Len(); len(p) > room {
+		w.buf.Write(p[:room])
+		w.over = true
+		w.stop()
+	} else {
+		w.buf.Write(p)
+	}
+	return len(p), nil
 }
 
 func validRef(ctx context.Context, repo, ref string) error {
