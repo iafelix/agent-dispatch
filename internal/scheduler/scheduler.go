@@ -51,6 +51,7 @@ type Outcome struct {
 	ExitCode  int
 	Usage     runs.Usage
 	Stdout    string
+	Answer    string
 	SessionID string
 }
 
@@ -124,6 +125,9 @@ func (s *Scheduler) execute(ctx context.Context, id int64, job Job) (Outcome, er
 	}
 
 	out := Outcome{RunID: id, ExitCode: res.ExitCode, Stdout: res.Stdout, Status: statusOf(res), Usage: usageOf(usageFile, job, res)}
+	if a, err := engine.ParseCopilotAnswer(res.Stdout); err == nil {
+		out.Answer = a
+	}
 	if r, err := engine.ParseCopilotResult(res.Stdout); err == nil {
 		out.SessionID = r.SessionID
 	}

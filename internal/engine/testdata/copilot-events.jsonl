@@ -1,3 +1,4 @@
 {"type":"session.start","data":{}}
-{"type":"assistant.message","data":{"content":"ok"}}
+{"type":"assistant.message_delta","data":{"messageId":"m1","deltaContent":"ok"}}
+{"type":"assistant.message","data":{"messageId":"m1","content":"ok","toolRequests":[],"phase":"final_answer","outputTokens":5}}
 {"type":"result","timestamp":"2026-12-14T15:48:52.992Z","sessionId":"session-1","exitCode":0,"usage":{"premiumRequests":1,"totalApiDurationMs":1421,"sessionDurationMs":9754}}

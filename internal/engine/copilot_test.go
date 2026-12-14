@@ -12,12 +12,20 @@ import (
 func TestCopilotArgs(t *testing.T) {
 	got := CopilotArgs(CopilotOptions{Prompt: "do it", Model: "example-model", MaxCredits: 40, UsageFile: "/tmp/u.json"})
 	core := []string{
-		"-p", "do it", "--silent", "--no-ask-user", "--no-auto-update",
+		"-p", "do it", "--no-ask-user", "--no-auto-update",
 		"--output-format", "json", "--max-ai-credits", "40",
 		"--usage-output-file", "/tmp/u.json", "--model", "example-model",
 	}
 	if !reflect.DeepEqual(got[:len(core)], core) {
 		t.Fatalf("args = %v", got)
+	}
+}
+
+// --silent with JSON output drops every assistant message from the stream, so the
+// answer would be lost. This was observed against the real CLI.
+func TestCopilotArgsKeepTheAssistantAnswerInTheStream(t *testing.T) {
+	if slices.Contains(CopilotArgs(CopilotOptions{Prompt: "p"}), "--silent") {
+		t.Fatal("--silent removes the assistant messages from the JSON stream")
 	}
 }
 
@@ -109,5 +117,41 @@ func TestParseCopilotResult(t *testing.T) {
 func TestParseCopilotResultMissing(t *testing.T) {
 	if _, err := ParseCopilotResult("{\"type\":\"session.start\"}\nnot json\n"); err == nil {
 		t.Fatal("expected error when no result event exists")
+	}
+}
+
+func TestParseCopilotAnswerReturnsTheFinalAnswer(t *testing.T) {
+	data, _ := os.ReadFile(filepath.Join("testdata", "copilot-events.jsonl"))
+	got, err := ParseCopilotAnswer(string(data))
+	if err != nil || got != "ok" {
+		t.Fatalf("answer = %q, err = %v", got, err)
+	}
+}
+
+func TestParseCopilotAnswerPrefersTheLastFinalAnswerOverToolTurns(t *testing.T) {
+	stream := `{"type":"assistant.message","data":{"content":"let me look","phase":"commentary"}}
+{"type":"assistant.message","data":{"content":"first answer","phase":"final_answer"}}
+{"type":"assistant.message","data":{"content":"more commentary","phase":"commentary"}}
+{"type":"assistant.message","data":{"content":"last answer","phase":"final_answer"}}
+`
+	got, err := ParseCopilotAnswer(stream)
+	if err != nil || got != "last answer" {
+		t.Fatalf("answer = %q, err = %v", got, err)
+	}
+}
+
+func TestParseCopilotAnswerFallsBackToTheLastMessageWithText(t *testing.T) {
+	stream := `{"type":"assistant.message","data":{"content":"only text"}}
+{"type":"assistant.message","data":{"content":""}}
+`
+	got, err := ParseCopilotAnswer(stream)
+	if err != nil || got != "only text" {
+		t.Fatalf("answer = %q, err = %v", got, err)
+	}
+}
+
+func TestParseCopilotAnswerWithoutMessages(t *testing.T) {
+	if _, err := ParseCopilotAnswer("{\"type\":\"session.start\"}\nnot json\n"); err == nil {
+		t.Fatal("expected error")
 	}
 }
