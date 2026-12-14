@@ -15,6 +15,17 @@ type CopilotOptions struct {
 	Model      string
 	MaxCredits int
 	UsageFile  string
+	// AllowTools, DenyTools and AllowURLs are permission rules such as shell(go:*), write(src/**) or a URL.
+	AllowTools []string
+	DenyTools  []string
+	AllowURLs  []string
+}
+
+// DefaultDenyTools blocks what only Go may do: pushing, tracker writes and raw network
+// downloads. Deny rules win over every allow. The `:*` suffix is required: a bare
+// shell(gh) does not match `gh --version`, which was checked against the real CLI.
+var DefaultDenyTools = []string{
+	"shell(git push:*)", "shell(gh:*)", "shell(az:*)", "shell(glab:*)", "shell(curl:*)", "shell(wget:*)",
 }
 
 // CopilotArgs builds the headless argument list. The credit cap is a hard
@@ -29,6 +40,19 @@ func CopilotArgs(o CopilotOptions) []string {
 	}
 	if o.Model != "" {
 		args = append(args, "--model", o.Model)
+	}
+	// Each rule is joined to its flag so a rule can never be read as a separate flag.
+	for _, r := range DefaultDenyTools {
+		args = append(args, "--deny-tool="+r)
+	}
+	for _, r := range o.DenyTools {
+		args = append(args, "--deny-tool="+r)
+	}
+	for _, r := range o.AllowTools {
+		args = append(args, "--allow-tool="+r)
+	}
+	for _, u := range o.AllowURLs {
+		args = append(args, "--allow-url="+u)
 	}
 	return args
 }

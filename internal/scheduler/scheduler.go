@@ -38,6 +38,10 @@ type Job struct {
 	Prompt  string
 	Dir     string
 	Timeout time.Duration
+	// AllowTools, DenyTools and AllowURLs are this stage's permission rules, on top of the engine's default denials.
+	AllowTools []string
+	DenyTools  []string
+	AllowURLs  []string
 }
 
 // Outcome is what the caller gets back from a run that started.
@@ -107,6 +111,7 @@ func (s *Scheduler) execute(ctx context.Context, id int64, job Job) (Outcome, er
 		Command: s.cfg.Command,
 		Args: engine.CopilotArgs(engine.CopilotOptions{
 			Prompt: job.Prompt, Model: job.Model, MaxCredits: s.guard.RunCreditCap(), UsageFile: usageFile,
+			AllowTools: job.AllowTools, DenyTools: job.DenyTools, AllowURLs: job.AllowURLs,
 		}),
 		Dir:      job.Dir,
 		KeepEnv:  s.cfg.KeepEnv,

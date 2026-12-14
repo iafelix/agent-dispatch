@@ -4,26 +4,66 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
 func TestCopilotArgs(t *testing.T) {
 	got := CopilotArgs(CopilotOptions{Prompt: "do it", Model: "example-model", MaxCredits: 40, UsageFile: "/tmp/u.json"})
-	want := []string{
+	core := []string{
 		"-p", "do it", "--silent", "--no-ask-user", "--no-auto-update",
 		"--output-format", "json", "--max-ai-credits", "40",
 		"--usage-output-file", "/tmp/u.json", "--model", "example-model",
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got[:len(core)], core) {
 		t.Fatalf("args = %v", got)
+	}
+}
+
+func TestCopilotArgsAlwaysDenyPushAndTrackerCommands(t *testing.T) {
+	got := CopilotArgs(CopilotOptions{Prompt: "p"})
+	for _, rule := range []string{"shell(git push:*)", "shell(gh:*)", "shell(az:*)", "shell(glab:*)", "shell(curl:*)", "shell(wget:*)"} {
+		if !slices.Contains(got, "--deny-tool="+rule) {
+			t.Errorf("missing deny rule %s in %v", rule, got)
+		}
+	}
+}
+
+func TestCopilotArgsAddsAllowRulesAndURLs(t *testing.T) {
+	got := CopilotArgs(CopilotOptions{
+		Prompt:     "p",
+		AllowTools: []string{"shell(go:*)", "write(src/**)"},
+		DenyTools:  []string{"write(.env)"},
+		AllowURLs:  []string{"https://pkg.go.dev"},
+	})
+	for _, want := range []string{"--allow-tool=shell(go:*)", "--allow-tool=write(src/**)", "--deny-tool=write(.env)", "--allow-url=https://pkg.go.dev"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %s in %v", want, got)
+		}
+	}
+}
+
+func TestCopilotArgsNeverAllowsEverything(t *testing.T) {
+	for _, a := range CopilotArgs(CopilotOptions{Prompt: "p", AllowTools: []string{"shell(go:*)"}}) {
+		if a == "--allow-all" || a == "--allow-all-tools" || a == "--allow-all-urls" || a == "--allow-all-paths" || a == "--yolo" {
+			t.Fatalf("unexpected broad permission %s", a)
+		}
 	}
 }
 
 func TestCopilotArgsOmitsOptionalFlags(t *testing.T) {
 	for _, a := range CopilotArgs(CopilotOptions{Prompt: "p"}) {
-		if a == "--model" || a == "--max-ai-credits" || a == "--usage-output-file" {
+		if a == "--model" || a == "--max-ai-credits" || a == "--usage-output-file" || strings.HasPrefix(a, "--allow-") {
 			t.Fatalf("unexpected flag %s", a)
 		}
+	}
+}
+
+func TestCopilotArgsRejectsPermissionRulesThatLookLikeFlags(t *testing.T) {
+	got := CopilotArgs(CopilotOptions{Prompt: "p", AllowTools: []string{"--allow-all"}})
+	if slices.Contains(got, "--allow-all") {
+		t.Fatalf("a rule must never become a bare flag: %v", got)
 	}
 }
 
