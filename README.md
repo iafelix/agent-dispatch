@@ -17,11 +17,13 @@ The database defaults to `data/dispatch.db`; pass `--db <path>` to change it.
 ## Web UI
 
 ```bash
-go run ./cmd/dispatch serve     # the API, with its token in data/api-token
-cd web && npm ci && npm run dev # the UI on http://localhost:5173, proxying /api to the server
+cd web && npm ci && npm run build   # builds the UI into internal/webui/dist
+cd .. && go run ./cmd/dispatch serve # serves the API and the UI on http://127.0.0.1:7878
 ```
 
-Open the UI, paste the token once (it stays in that tab only), and use the approvals inbox, the task list and the stage view with its diff and the approve, request changes, edit and reject actions. The UI is not embedded in the binary yet.
+Open the address, paste the token from `data/api-token` once (it stays in that tab only), and use the approvals inbox, the task list and the stage view with its diff and the approve, request changes, edit and reject actions. The binary embeds whatever `internal/webui/dist` held when it was built, so rebuild the binary after `npm run build`. A fresh clone serves a page that says the UI is not built.
+
+For development, run `go run ./cmd/dispatch serve` and `cd web && npm run dev`, then open http://localhost:5173. The dev server forwards `/api` to the server.
 
 ## Check your changes
 

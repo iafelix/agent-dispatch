@@ -488,3 +488,37 @@ func TestServeReportsAFailurePurgingOldEvents(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestServeServesTheUIPageWithoutAToken(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, []string{"--db", filepath.Join(dir, "d.db"), "--addr", "127.0.0.1:0", "--token-file", filepath.Join(dir, "token")}, out)
+	}()
+	var base string
+	for i := 0; i < 100 && base == ""; i++ {
+		if _, rest, ok := strings.Cut(out.String(), "listening on "); ok {
+			base = strings.TrimSpace(strings.SplitN(rest, "\n", 2)[0])
+		} else {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	resp, err := http.Get(base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	// 200 once the UI is built, 503 with the placeholder; never a demand for a token.
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatal("the page must carry the content security policy")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
