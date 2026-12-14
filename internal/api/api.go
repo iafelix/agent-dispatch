@@ -1,0 +1,250 @@
+// Package api is the local HTTP API. It binds to loopback, needs a bearer
+// token, and refuses unexpected Host and Origin headers.
+package api
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/iafelix/agent-dispatch/internal/pipeline"
+)
+
+const (
+	maxBodyBytes  = 1 << 20
+	minTokenChars = 32
+	tokenBytes    = 32
+	tokenFileMode = 0o600
+	approverName  = "local user"
+)
+
+var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
+
+// Server serves the API over a pipeline.
+type Server struct {
+	pipe  *pipeline.Pipeline
+	token string
+}
+
+// New returns a Server that accepts requests carrying the given bearer token.
+func New(p *pipeline.Pipeline, token string) *Server { return &Server{pipe: p, token: token} }
+
+// Handler returns the API handler with Host, Origin and token checks applied.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tasks", s.listTasks)
+	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
+	mux.HandleFunc("GET /api/approvals", s.listApprovals)
+	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
+	return s.guard(mux)
+}
+
+// guard runs the checks in order: Host (DNS rebinding), Origin (CSRF), then the token.
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Content-Security-Policy", "default-src 'none'")
+		h.Set("Content-Type", "application/json")
+		if !loopbackHost(r.Host) {
+			fail(w, http.StatusForbidden, "host not allowed")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(origin, r.Host) {
+			fail(w, http.StatusForbidden, "origin not allowed")
+			return
+		}
+		if !s.authorized(r) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			fail(w, http.StatusUnauthorized, "missing or invalid token")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	return loopbackHosts[strings.Trim(host, "[]")]
+}
+
+func sameOrigin(origin, host string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == host && (u.Scheme == "http" || u.Scheme == "https")
+}
+
+func (s *Server) listTasks(w http.ResponseWriter, _ *http.Request) {
+	tasks, err := s.pipe.ListTasks()
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if tasks == nil {
+		tasks = []pipeline.TaskRow{}
+	}
+	reply(w, http.StatusOK, tasks)
+}
+
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	tasks, err := s.pipe.ListTasks()
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	for _, t := range tasks {
+		if t.ID != id {
+			continue
+		}
+		versions, err := s.pipe.Versions(id)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if versions == nil {
+			versions = []pipeline.VersionRow{}
+		}
+		reply(w, http.StatusOK, map[string]any{"task": t, "versions": versions})
+		return
+	}
+	fail(w, http.StatusNotFound, "task not found")
+}
+
+func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
+	pending, err := s.pipe.Pending()
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if pending == nil {
+		pending = []pipeline.VersionRow{}
+	}
+	reply(w, http.StatusOK, pending)
+}
+
+func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
+	stage, ok := parseStage(r.PathValue("stage"))
+	version, err := strconv.Atoi(r.PathValue("version"))
+	if !ok || err != nil || version < 1 {
+		fail(w, http.StatusBadRequest, "invalid stage or version")
+		return
+	}
+	// The body is not used, but an oversized one is refused before any state changes.
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			fail(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		fail(w, http.StatusBadRequest, "unreadable request body")
+		return
+	}
+	switch err := s.pipe.Approve(r.PathValue("id"), stage, version, approverName); {
+	case err == nil:
+		reply(w, http.StatusOK, map[string]string{"status": "approved"})
+	case errors.Is(err, pipeline.ErrStale):
+		fail(w, http.StatusConflict, "the version is stale; rerun the stage")
+	case errors.Is(err, pipeline.ErrConflict):
+		fail(w, http.StatusConflict, "the version is not the latest or does not exist")
+	default:
+		serverError(w, err)
+	}
+}
+
+func parseStage(s string) (pipeline.Stage, bool) {
+	for _, st := range []pipeline.Stage{pipeline.StageIntake, pipeline.StageDesign, pipeline.StageCode, pipeline.StageReview} {
+		if string(st) == s {
+			return st, true
+		}
+	}
+	return "", false
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, status int, msg string) {
+	reply(w, status, map[string]string{"error": msg})
+}
+
+// serverError hides internals from the client.
+func serverError(w http.ResponseWriter, _ error) {
+	fail(w, http.StatusInternalServerError, "internal error")
+}
+
+// LoadOrCreateToken reads the token file, or creates it with a random token.
+// It refuses a file other users can read, and a token that is too short.
+func LoadOrCreateToken(path string) (string, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		buf := make([]byte, tokenBytes)
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
+		}
+		token := hex.EncodeToString(buf)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, tokenFileMode)
+		if err != nil {
+			return "", err
+		}
+		if _, err := f.WriteString(token); err != nil {
+			_ = f.Close()
+			return "", err
+		}
+		return token, f.Close()
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("api: token file %s must not be readable by others (mode %v)", path, info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(data))
+	if len(token) < minTokenChars {
+		return "", fmt.Errorf("api: token in %s is shorter than %d characters", path, minTokenChars)
+	}
+	return token, nil
+}
+
+// ValidateLoopbackAddr accepts only a host:port that listens on loopback.
+func ValidateLoopbackAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("api: %q must be host:port: %w", addr, err)
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		return fmt.Errorf("api: invalid port in %q", addr)
+	}
+	if !loopbackHosts[host] {
+		return fmt.Errorf("api: %q is not a loopback address; the API listens on localhost only", addr)
+	}
+	return nil
+}

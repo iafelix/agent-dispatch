@@ -2,13 +2,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
+	"syscall"
 
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
@@ -28,10 +31,15 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: dispatch status|backup|try [--db path] [destination]")
+		return errors.New("usage: dispatch status|backup|try|serve [--db path] [destination]")
 	}
-	if args[0] == "try" {
+	switch args[0] {
+	case "try":
 		return try(args[1:], out)
+	case "serve":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return serve(ctx, args[1:], out)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDB, "database path")
@@ -50,9 +58,13 @@ func run(args []string, out io.Writer) error {
 
 // openStore opens the database, creating the default data directory on first use.
 // An explicit path is never created, so a typo fails instead of making new folders.
+func ensureDefaultDir(path string) error {
+	return os.MkdirAll(filepath.Dir(path), dataDirMode)
+}
+
 func openStore(path string) (*store.Store, error) {
 	if path == defaultDB {
-		if err := os.MkdirAll(filepath.Dir(path), dataDirMode); err != nil {
+		if err := ensureDefaultDir(path); err != nil {
 			return nil, err
 		}
 	}

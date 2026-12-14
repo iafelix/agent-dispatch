@@ -199,3 +199,64 @@ func TestSideStatesAndTerminalStates(t *testing.T) {
 		t.Fatal("new -> running must be illegal")
 	}
 }
+
+func TestListTasksNewestFirst(t *testing.T) {
+	p := newPipeline(t)
+	first := mustTask(t, p)
+	second := mustTask(t, p)
+	got, err := p.ListTasks()
+	if err != nil || len(got) != 2 || got[0].ID != second || got[1].ID != first {
+		t.Fatalf("tasks = %+v, err = %v", got, err)
+	}
+	if got[0].RepoID != "r1" || got[0].State != StateNew || got[0].Title == "" {
+		t.Fatalf("row = %+v", got[0])
+	}
+}
+
+func TestVersionsListsEveryVersionOfATask(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	p.AddVersion(id, StageIntake, `{"a":1}`)
+	v2, _ := p.AddVersion(id, StageIntake, `{"a":2}`)
+	p.AddVersion(id, StageDesign, `{}`)
+	got, err := p.Versions(id)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("versions = %+v, err = %v", got, err)
+	}
+	if got[1].Version != v2 || got[1].Output != `{"a":2}` {
+		t.Fatalf("second row = %+v", got[1])
+	}
+}
+
+func TestPendingListsOnlyLatestUnapprovedFreshVersionsOldestFirst(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	p.AddVersion(id, StageIntake, `{"v":1}`)
+	latest, _ := p.AddVersion(id, StageIntake, `{"v":2}`)
+	got, err := p.Pending()
+	if err != nil || len(got) != 1 || got[0].Version != latest {
+		t.Fatalf("pending = %+v, err = %v", got, err)
+	}
+	if err := p.Approve(id, StageIntake, latest, "me"); err != nil {
+		t.Fatal(err)
+	}
+	dv, _ := p.AddVersion(id, StageDesign, `{}`)
+	p.AddVersion(id, StageIntake, `{"v":3}`) // marks the design stale
+	got, _ = p.Pending()
+	for _, r := range got {
+		if r.Stage == StageDesign && r.Version == dv {
+			t.Fatal("a stale version must not be pending")
+		}
+	}
+}
+
+func TestVersionRowsCarryApproval(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v, _ := p.AddVersion(id, StageIntake, `{}`)
+	p.Approve(id, StageIntake, v, "alice")
+	rows, _ := p.Versions(id)
+	if rows[0].ApprovedBy != "alice" || rows[0].ApprovedAt == "" || rows[0].Stale {
+		t.Fatalf("row = %+v", rows[0])
+	}
+}
