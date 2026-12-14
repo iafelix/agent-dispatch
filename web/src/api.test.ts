@@ -24,6 +24,7 @@ describe('createApi', () => {
       'GET /api/tasks': { body: [] },
       'GET /api/tasks/a%2Fb': { body: {} },
       'GET /api/approvals': { body: [] },
+      'GET /api/tasks/t1/diff': { body: { files: [] } },
       'GET /api/tasks/t1/stages/code/versions/3/diff': { body: {} },
       'POST /api/tasks/t1/stages/code/versions/3/approve': () => (seen.push('approve'), {}),
       'POST /api/tasks/t1/stages/code/versions/3/reject': (b) => (seen.push(JSON.stringify(b)), {}),
@@ -34,6 +35,7 @@ describe('createApi', () => {
     await api.tasks()
     await api.task('a/b')
     await api.approvals()
+    await api.codeDiff('t1')
     await api.diff('t1', 'code', 3)
     await api.approve('t1', 'code', 3)
     await api.reject('t1', 'code', 3, 'r')

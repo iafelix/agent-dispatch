@@ -5,8 +5,11 @@ import { fakeFetch } from './fake-server'
 import { task, version } from './fixtures'
 import { TaskDetail } from './TaskDetail'
 
-const apiWith = (versions: ReturnType<typeof version>[]) =>
-  createApi('t', fakeFetch({ 'GET /api/tasks/t1': { body: { task: task(), versions } } }))
+const apiWith = (versions: ReturnType<typeof version>[], branch?: string) =>
+  createApi('t', fakeFetch({
+    'GET /api/tasks/t1': { body: { task: task({ branch }), versions } },
+    'GET /api/tasks/t1/diff': { body: { branch: branch ?? '', files: ['a.go'], patch: '+a', truncated: false } },
+  }))
 
 describe('TaskDetail', () => {
   it('shows the task and each version with its status, and selects one', async () => {
@@ -31,5 +34,22 @@ describe('TaskDetail', () => {
     const api = createApi('t', fakeFetch({ 'GET /api/tasks/t1': { status: 404, body: { error: 'task not found' } } }))
     render(<TaskDetail api={api} taskId="t1" refreshKey={0} onSelect={() => {}} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('task not found')
+  })
+
+  it('offers the code changes only when the task has a branch, and toggles them', async () => {
+    const { unmount } = render(<TaskDetail api={apiWith([])} taskId="t1" refreshKey={0} onSelect={() => {}} />)
+    await screen.findByText('No stage output yet.')
+    expect(screen.queryByRole('button', { name: 'Code changes' })).toBeNull()
+    unmount()
+
+    render(<TaskDetail api={apiWith([], 'task/abc')} taskId="t1" refreshKey={0} onSelect={() => {}} />)
+    expect(await screen.findByText('Branch: task/abc')).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'Code changes' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(await screen.findByText(/1 file changed: a.go/)).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(toggle)
+    expect(screen.queryByText(/1 file changed/)).toBeNull()
   })
 })
