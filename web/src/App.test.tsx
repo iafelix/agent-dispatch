@@ -70,7 +70,7 @@ describe('App', () => {
     render(<App />)
     expect(screen.getByText('Select an item.')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: /intake v1 · Add example feature/ }))
-    expect(await screen.findByRole('heading', { name: 'Freya intake v1' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /intake v1/ })).toBeInTheDocument()
   })
 
   it('opens a task from the list, then one of its versions', async () => {
@@ -80,7 +80,7 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Tasks' }))
     await userEvent.click(await screen.findByRole('button', { name: /Add example feature/ }))
     await userEvent.click(await screen.findByRole('button', { name: /intake v1/ }))
-    expect(await screen.findByRole('heading', { name: 'Freya intake v1' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /intake v1/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Approvals' }))
     expect(screen.getByRole('heading', { name: 'Approvals' })).toBeInTheDocument()
   })

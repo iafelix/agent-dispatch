@@ -135,6 +135,25 @@ func TestRunHappyPath(t *testing.T) {
 	if rep.Totals.Runs != 2 || rep.Totals.Tokens != 240 {
 		t.Fatalf("totals = %+v", rep.Totals)
 	}
+	versions, err := e.deps.Pipe.Versions(rep.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actors := map[pipeline.Stage]string{
+		pipeline.StageIntake: pipeline.ActorUser,
+		pipeline.StageDesign: pipeline.ActorMimir,
+		pipeline.StageCode:   pipeline.ActorCoder,
+		pipeline.StageReview: pipeline.ActorSystem,
+	}
+	for _, row := range versions {
+		if row.Actor != actors[row.Stage] {
+			t.Errorf("%s actor = %q, want %q", row.Stage, row.Actor, actors[row.Stage])
+		}
+		delete(actors, row.Stage)
+	}
+	if len(actors) != 0 {
+		t.Errorf("missing version actors for stages: %v", actors)
+	}
 	if _, err := os.Stat(filepath.Join(rep.Worktree, "feature.txt")); err != nil {
 		t.Fatal("worktree must be kept for review")
 	}

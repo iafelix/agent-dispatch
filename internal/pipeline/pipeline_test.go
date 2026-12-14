@@ -231,6 +231,30 @@ func TestVersionsListsEveryVersionOfATask(t *testing.T) {
 	}
 }
 
+func TestVersionRowsCarryActorAndEditsBelongToUser(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	if _, err := p.AddVersionBy(id, StageCode, " ", `{"summary":"change"}`); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("blank actor error = %v", err)
+	}
+	v, err := p.AddVersionBy(id, StageCode, " "+ActorCoder+" ", `{"summary":"change"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := p.GetVersion(id, StageCode, v)
+	if err != nil || row.Actor != ActorCoder {
+		t.Fatalf("row = %+v, err = %v", row, err)
+	}
+	edited, err := p.Edit(id, StageCode, v, "local user", `{"summary":"edited"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err = p.GetVersion(id, StageCode, edited)
+	if err != nil || row.Actor != ActorUser {
+		t.Fatalf("edited row = %+v, err = %v", row, err)
+	}
+}
+
 func TestPendingListsOnlyLatestUnapprovedFreshVersionsOldestFirst(t *testing.T) {
 	p := newPipeline(t)
 	id := mustTask(t, p)
