@@ -310,3 +310,19 @@ func TestDoAppliesResourceLimits(t *testing.T) {
 		t.Fatalf("status = %s", out.Status)
 	}
 }
+
+func TestDoPassesPermissionRulesToTheEngine(t *testing.T) {
+	cmd, argsFile := fakeCopilot(t, "")
+	f := newFixture(t, Config{Command: cmd, Workers: 1}, budget.Limits{})
+	job := f.job()
+	job.AllowTools = []string{"shell(go:*)"}
+	if _, err := f.s.Do(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := os.ReadFile(argsFile)
+	for _, want := range []string{"--allow-tool=shell(go:*)", "--deny-tool=shell(git push:*)"} {
+		if !strings.Contains(string(args), want) {
+			t.Fatalf("missing %s in %s", want, args)
+		}
+	}
+}
