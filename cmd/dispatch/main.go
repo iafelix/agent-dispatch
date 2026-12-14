@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
 )
 
-const defaultDB = "data/dispatch.db"
+const (
+	defaultDB   = "data/dispatch.db"
+	dataDirMode = 0o700
+)
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -44,8 +48,19 @@ func run(args []string, out io.Writer) error {
 	}
 }
 
+// openStore opens the database, creating the default data directory on first use.
+// An explicit path is never created, so a typo fails instead of making new folders.
+func openStore(path string) (*store.Store, error) {
+	if path == defaultDB {
+		if err := os.MkdirAll(filepath.Dir(path), dataDirMode); err != nil {
+			return nil, err
+		}
+	}
+	return store.Open(path)
+}
+
 func status(dbPath string, out io.Writer) error {
-	s, err := store.Open(dbPath)
+	s, err := openStore(dbPath)
 	if err != nil {
 		return err
 	}
@@ -72,7 +87,7 @@ func backup(dbPath, dest string, out io.Writer) error {
 	if dest == "" {
 		return errors.New("backup needs a destination path")
 	}
-	s, err := store.Open(dbPath)
+	s, err := openStore(dbPath)
 	if err != nil {
 		return err
 	}

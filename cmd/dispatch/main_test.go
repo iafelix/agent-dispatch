@@ -160,3 +160,14 @@ func TestTryNeedsATitle(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestDefaultDatabaseDirectoryIsCreated(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatalf("status with the default database path: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join("data", "dispatch.db")); err != nil {
+		t.Fatal(err)
+	}
+}

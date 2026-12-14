@@ -16,7 +16,6 @@ import (
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/runs"
 	"github.com/iafelix/agent-dispatch/internal/scheduler"
-	"github.com/iafelix/agent-dispatch/internal/store"
 	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
 
@@ -53,7 +52,7 @@ func try(args []string, out io.Writer) error {
 	if *title == "" {
 		return errors.New("try needs --title")
 	}
-	s, err := store.Open(*dbPath)
+	s, err := openStore(*dbPath)
 	if err != nil {
 		return err
 	}
