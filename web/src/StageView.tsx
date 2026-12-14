@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { type Api, type Stage, type VersionRow } from './api'
 import { DiffView } from './DiffView'
+import { RoleBadge } from './RoleBadge'
 import { useLoad } from './useLoad'
 
 interface Props {
@@ -69,7 +70,7 @@ export function StageView({ api, taskId, stage, version, refreshKey, onChanged }
   return (
     <section aria-labelledby="stage-title">
       <h2 id="stage-title">
-        {stage} v{version}
+        <RoleBadge stage={stage} /> {stage} v{version}
       </h2>
       <ul className="badges">
         {row.stale && <li>Stale: an earlier stage changed. Rerun this stage.</li>}
