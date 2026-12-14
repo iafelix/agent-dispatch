@@ -12,4 +12,6 @@ Roles with artwork: odin, freya, mimir, thor, loki, tyr, saga, brokkr, heimdall,
 
 ## Provenance
 
-TODO before the first release: record who created each image, the tool or source used, and the license or terms that allow publishing it. Until this is filled in, the artwork must not be redistributed outside this private repository.
+All images in this folder (the role avatars and the emblem) were created with AI image generation by the repository owner, and the favicon in `web/public/` is a vector redraw of the emblem's three-triangle mark. The exact tool, model and prompts were not recorded.
+
+Because they are AI-generated, copyright protection may not apply to them, and the terms of the generating tool may apply. Treat them as project assets with no third-party artwork copied in, and replace them if a rights holder objects.
