@@ -14,6 +14,7 @@ import (
 	"github.com/iafelix/agent-dispatch/internal/api"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/runs"
+	"github.com/iafelix/agent-dispatch/internal/webui"
 )
 
 const (
@@ -69,8 +70,10 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	server := api.New(pipe, token)
+	server.UI = webui.FS()
 	srv := &http.Server{
-		Handler:           api.New(pipe, token).Handler(),
+		Handler:           server.Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,

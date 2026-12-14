@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/diff"
@@ -775,5 +776,97 @@ func TestDiffShowsStoredTextThatIsNotJSONUnchanged(t *testing.T) {
 	rec := f.diff(t, "intake", 1)
 	if json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Ops) != 1 || got.Ops[0].Text != "not json" {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+}
+
+func uiFixture(t *testing.T) (http.Handler, *Server) {
+	t.Helper()
+	f := newFixture(t)
+	s := New(f.pipe, testToken)
+	s.UI = fstest.MapFS{
+		"index.html":    {Data: []byte("<!doctype html><title>ui</title>")},
+		"assets/app.js": {Data: []byte("console.log('app')")},
+	}
+	return s.Handler(), s
+}
+
+func getUI(h http.Handler, method, path, host string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	req.Host = host
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestUIIsServedWithoutATokenAndWithAStrictPolicy(t *testing.T) {
+	h, _ := uiFixture(t)
+	rec := getUI(h, "GET", "/", "127.0.0.1:7878")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<title>ui</title>") {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("policy %q is missing %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") || strings.Contains(csp, "*") {
+		t.Errorf("policy is too loose: %q", csp)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("headers = %v", rec.Header())
+	}
+}
+
+func TestUIAssetsAreServed(t *testing.T) {
+	h, _ := uiFixture(t)
+	rec := getUI(h, "GET", "/assets/app.js", "localhost:7878")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "console.log") {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Security-Policy") == "" {
+		t.Error("assets carry the policy too")
+	}
+	if getUI(h, "HEAD", "/", "localhost").Code != http.StatusOK {
+		t.Error("HEAD must work")
+	}
+}
+
+func TestUIRefusesUnknownHostsAndMethodsAndPaths(t *testing.T) {
+	h, _ := uiFixture(t)
+	if rec := getUI(h, "GET", "/", "evil.example.com"); rec.Code != http.StatusForbidden {
+		t.Errorf("foreign host: %d", rec.Code)
+	}
+	rec := getUI(h, "POST", "/", "127.0.0.1")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST: %d, Allow = %q", rec.Code, rec.Header().Get("Allow"))
+	}
+	if rec := getUI(h, "GET", "/missing.js", "127.0.0.1"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown path: %d", rec.Code)
+	}
+}
+
+func TestAPIStillNeedsATokenNextToTheUI(t *testing.T) {
+	h, _ := uiFixture(t)
+	if rec := getUI(h, "GET", "/api/tasks", "127.0.0.1"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestUIExplainsWhenItIsNotBuilt(t *testing.T) {
+	f := newFixture(t)
+	s := New(f.pipe, testToken)
+	s.UI = fstest.MapFS{".gitkeep": {Data: nil}}
+	rec := getUI(s.Handler(), "GET", "/", "127.0.0.1")
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "npm run build") {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+}
+
+func TestNoUIMeansNothingIsServedOutsideTheAPI(t *testing.T) {
+	f := newFixture(t)
+	if rec := getUI(New(f.pipe, testToken).Handler(), "GET", "/", "127.0.0.1"); rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", rec.Code)
 	}
 }

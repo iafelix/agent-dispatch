@@ -25,6 +25,8 @@ scratch/
 # Web
 node_modules/
 web/dist/
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
 web/coverage/
 *.tsbuildinfo
 .vite/

@@ -1,12 +1,23 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { writeFileSync } from 'node:fs'
+import { defineConfig, type Plugin } from 'vite'
 
 // The API listens on loopback only; in development the dev server forwards /api to it.
 const apiTarget = 'http://127.0.0.1:7878'
 
+// The Go binary embeds this folder. Vite empties it on every build, so the placeholder that keeps
+// the folder in git is written back, and a fresh clone still compiles without a UI build.
+const keepPlaceholder = (): Plugin => ({
+  name: 'keep-placeholder',
+  closeBundle() {
+    writeFileSync(new URL('../internal/webui/dist/.gitkeep', import.meta.url), '')
+  },
+})
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), keepPlaceholder()],
+  build: { outDir: '../internal/webui/dist', emptyOutDir: true },
   server: { proxy: { '/api': { target: apiTarget, changeOrigin: true } } },
   test: {
     environment: 'jsdom',

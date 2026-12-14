@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -44,6 +45,8 @@ var randRead = rand.Read
 type Server struct {
 	pipe  *pipeline.Pipeline
 	token string
+	// UI is the built web UI. When nil, nothing is served outside /api.
+	UI fs.FS
 	// PollInterval is how often the event stream looks for new changes.
 	PollInterval time.Duration
 	// Heartbeat is how often an idle event stream sends a comment to keep the connection open.
@@ -57,17 +60,20 @@ func New(p *pipeline.Pipeline, token string) *Server {
 
 // Handler returns the API handler with Host, Origin and token checks applied.
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/tasks", s.listTasks)
-	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
-	mux.HandleFunc("GET /api/approvals", s.listApprovals)
-	mux.HandleFunc("GET /api/events", s.events)
-	mux.HandleFunc("GET /api/tasks/{id}/stages/{stage}/versions/{version}/diff", s.versionDiff)
-	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
-	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/reject", s.reject)
-	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/request-changes", s.requestChanges)
-	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/edit", s.edit)
-	return s.guard(mux)
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/tasks", s.listTasks)
+	api.HandleFunc("GET /api/tasks/{id}", s.getTask)
+	api.HandleFunc("GET /api/approvals", s.listApprovals)
+	api.HandleFunc("GET /api/events", s.events)
+	api.HandleFunc("GET /api/tasks/{id}/stages/{stage}/versions/{version}/diff", s.versionDiff)
+	api.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
+	api.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/reject", s.reject)
+	api.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/request-changes", s.requestChanges)
+	api.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/edit", s.edit)
+	root := http.NewServeMux()
+	root.Handle("/api/", s.guard(api))
+	root.Handle("/", s.static())
+	return root
 }
 
 // guard runs the checks in order: Host (DNS rebinding), Origin (CSRF), then the token.
@@ -468,4 +474,41 @@ func (s *Server) startingEvent(w http.ResponseWriter, r *http.Request) (int64, b
 		return 0, false
 	}
 	return id, true
+}
+
+// uiPolicy lets the page load only its own script and style files and talk only to its own origin.
+// Nothing inline is allowed, which is why the UI uses class names and no inline styles.
+const uiPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// static serves the built UI. It checks the Host header like the API, but needs no token, because
+// the page has to load before the user can paste one.
+func (s *Server) static() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", uiPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		switch {
+		case !loopbackHost(r.Host):
+			http.Error(w, "host not allowed", http.StatusForbidden)
+		case r.Method != http.MethodGet && r.Method != http.MethodHead:
+			h.Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		case s.UI == nil:
+			http.NotFound(w, r)
+		case !hasIndex(s.UI):
+			http.Error(w, "The web UI is not built. Run `npm run build` in web/, then rebuild the binary.", http.StatusServiceUnavailable)
+		default:
+			if r.URL.Path == "/" {
+				h.Set("Cache-Control", "no-store")
+			}
+			http.FileServerFS(s.UI).ServeHTTP(w, r)
+		}
+	})
+}
+
+func hasIndex(ui fs.FS) bool {
+	_, err := fs.Stat(ui, "index.html")
+	return err == nil
 }
