@@ -14,6 +14,7 @@ export interface VersionRow {
   stage: Stage
   version: number
   output: string
+  actor?: string
   stale: boolean
   created_at: string
   approved_by?: string

@@ -146,7 +146,7 @@ func TestListTasksIsAnEmptyArrayNotNull(t *testing.T) {
 
 func TestGetTaskReturnsTheTaskAndItsVersions(t *testing.T) {
 	f := newFixture(t)
-	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"goal":"x"}`)
+	f.pipe.AddVersionBy(f.task, pipeline.StageIntake, pipeline.ActorUser, `{"goal":"x"}`)
 	rec := f.do(t, "GET", "/api/tasks/"+f.task, "", nil)
 	var got struct {
 		Task     pipeline.TaskRow      `json:"task"`
@@ -155,8 +155,23 @@ func TestGetTaskReturnsTheTaskAndItsVersions(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Task.ID != f.task || len(got.Versions) != 1 {
 		t.Fatalf("body = %s, err = %v", rec.Body, err)
 	}
+	if got.Versions[0].Actor != pipeline.ActorUser {
+		t.Fatalf("version actor = %q", got.Versions[0].Actor)
+	}
 	if rec := f.do(t, "GET", "/api/tasks/ghost", "", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown task status = %d", rec.Code)
+	}
+}
+
+func TestVersionActorIsAvailableInTheApprovalsAPI(t *testing.T) {
+	f := newFixture(t)
+	f.pipe.AddVersionBy(f.task, pipeline.StageDesign, pipeline.ActorMimir, `{}`)
+	var got []pipeline.VersionRow
+	if err := json.Unmarshal(f.do(t, "GET", "/api/approvals", "", nil).Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Actor != pipeline.ActorMimir {
+		t.Fatalf("approvals = %+v", got)
 	}
 }
 

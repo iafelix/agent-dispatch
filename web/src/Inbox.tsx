@@ -1,5 +1,5 @@
 import type { Api, Stage } from './api'
-import { RoleBadge } from './RoleBadge'
+import { ActorBadge } from './ActorBadge'
 import { useLoad } from './useLoad'
 
 interface Props {
@@ -23,7 +23,7 @@ export function Inbox({ api, refreshKey, onSelect }: Props) {
         {(approvals.data ?? []).map((v) => (
           <li key={`${v.task_id}/${v.stage}/${v.version}`}>
             <button type="button" onClick={() => onSelect(v.task_id, v.stage, v.version)}>
-              <RoleBadge stage={v.stage} /> <span className="stage">{v.stage}</span> v{v.version} · {titles.get(v.task_id) ?? v.task_id}
+              <ActorBadge actor={v.actor} /> <span className="stage">{v.stage}</span> v{v.version} · {titles.get(v.task_id) ?? v.task_id}
             </button>
           </li>
         ))}

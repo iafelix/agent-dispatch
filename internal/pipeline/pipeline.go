@@ -41,6 +41,14 @@ const (
 	StageReview Stage = "review"
 )
 
+// Actors identify who produced a stage output.
+const (
+	ActorUser   = "user"
+	ActorMimir  = "mimir"
+	ActorCoder  = "coder"
+	ActorSystem = "system"
+)
+
 var stageOrder = []Stage{StageIntake, StageDesign, StageCode, StageReview}
 
 // Errors returned by pipeline operations.
@@ -159,19 +167,32 @@ func (p *Pipeline) Advance(taskID string, from, to State) error {
 // AddVersion stores a new version of a stage output and marks every later
 // stage's versions stale, because they were built on the old output.
 func (p *Pipeline) AddVersion(taskID string, stage Stage, output string) (int, error) {
+	return p.addVersionWithActor(taskID, stage, "", output)
+}
+
+// AddVersionBy stores a new stage output and the actor that produced it.
+func (p *Pipeline) AddVersionBy(taskID string, stage Stage, actor, output string) (int, error) {
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		return 0, fmt.Errorf("%w: stage actor is required", ErrInvalidInput)
+	}
+	return p.addVersionWithActor(taskID, stage, actor, output)
+}
+
+func (p *Pipeline) addVersionWithActor(taskID string, stage Stage, actor, output string) (int, error) {
 	tx, err := p.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	v, err := addVersion(tx, taskID, stage, output, "")
+	v, err := addVersion(tx, taskID, stage, output, "", actor)
 	if err != nil {
 		return 0, err
 	}
 	return v, tx.Commit()
 }
 
-func addVersion(tx *sql.Tx, taskID string, stage Stage, output, editedBy string) (int, error) {
+func addVersion(tx *sql.Tx, taskID string, stage Stage, output, editedBy, actor string) (int, error) {
 	idx := stageIndex(stage)
 	if idx < 0 {
 		return 0, fmt.Errorf("%w: unknown stage %q", ErrInvalidInput, stage)
@@ -181,9 +202,9 @@ func addVersion(tx *sql.Tx, taskID string, stage Stage, output, editedBy string)
 	}
 	var v int
 	err := tx.QueryRow(
-		`INSERT INTO stage_versions(task_id, stage, version, output, edited_by)
-		 VALUES (?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM stage_versions WHERE task_id = ? AND stage = ?), ?, NULLIF(?, ''))
-		 RETURNING version`, taskID, stage, taskID, stage, output, editedBy).Scan(&v)
+		`INSERT INTO stage_versions(task_id, stage, version, output, edited_by, actor)
+		 VALUES (?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM stage_versions WHERE task_id = ? AND stage = ?), ?, NULLIF(?, ''), NULLIF(?, ''))
+		 RETURNING version`, taskID, stage, taskID, stage, output, editedBy, actor).Scan(&v)
 	if err != nil {
 		return 0, err
 	}
@@ -274,6 +295,7 @@ type VersionRow struct {
 	Stage      Stage  `json:"stage"`
 	Version    int    `json:"version"`
 	Output     string `json:"output"`
+	Actor      string `json:"actor,omitempty"`
 	Stale      bool   `json:"stale"`
 	ApprovedBy string `json:"approved_by,omitempty"`
 	ApprovedAt string `json:"approved_at,omitempty"`
@@ -296,7 +318,7 @@ func (p *Pipeline) ListTasks() ([]TaskRow, error) {
 	}, `SELECT id, repo_id, title, state, created_at, COALESCE(branch, '') FROM tasks ORDER BY created_at DESC, rowid DESC`)
 }
 
-const versionColumns = `task_id, stage, version, output, stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at,
+const versionColumns = `task_id, stage, version, output, COALESCE(actor, ''), stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at,
 	COALESCE(rejected_by, ''), COALESCE(rejected_at, ''), COALESCE(reason, ''), COALESCE(changes_comment, ''), COALESCE(changes_by, ''), COALESCE(edited_by, '')`
 
 // Versions returns every stage version of a task in creation order.
@@ -331,7 +353,7 @@ func (p *Pipeline) queryVersions(query string, args ...any) ([]VersionRow, error
 	return store.Collect(p.db, func(r *sql.Rows) (VersionRow, error) {
 		var v VersionRow
 		var stale int
-		err := r.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt,
+		err := r.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &v.Actor, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt,
 			&v.RejectedBy, &v.RejectedAt, &v.Reason, &v.ChangesComment, &v.ChangesBy, &v.EditedBy)
 		v.Stale = stale == 1
 		return v, err
@@ -446,7 +468,7 @@ func (p *Pipeline) Edit(taskID string, stage Stage, version int, editor, output 
 	if cur.rejected {
 		return 0, ErrResolved
 	}
-	v, err := addVersion(tx, taskID, stage, output, editor)
+	v, err := addVersion(tx, taskID, stage, output, editor, ActorUser)
 	if err != nil {
 		return 0, err
 	}

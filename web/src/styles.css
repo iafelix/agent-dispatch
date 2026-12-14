@@ -38,6 +38,11 @@ main { padding: 1rem 1.5rem; }
 
 .avatar, .emblem { border-radius: 50%; vertical-align: middle; object-fit: cover; }
 .avatar { border: 2px solid var(--ad-border); }
+.actor-label { display: inline-block; border: 1px solid var(--ad-border); border-radius: 999px; padding: 0.1rem 0.45rem; color: var(--ad-text-secondary); font-size: 0.75rem; vertical-align: middle; }
+.actor-coder { color: var(--ad-primary); }
+.actor-system { color: var(--ad-muted); }
+.actor-user { color: var(--ad-secondary); }
+.actor-unknown { color: var(--ad-warning); }
 h1 { display: flex; align-items: center; gap: 0.5rem; }
 .avatar.role-odin { border-color: var(--ad-odin); }
 .avatar.role-mimir { border-color: var(--ad-mimir); }

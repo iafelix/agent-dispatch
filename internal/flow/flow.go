@@ -95,16 +95,16 @@ func Run(ctx context.Context, d Deps, req Request, approve Approver, w io.Writer
 		r.register,
 		r.createTask,
 		r.advance(pipeline.StateNew, pipeline.StateSized),
-		r.gate(pipeline.StageIntake, r.intakeOutput),
+		r.gate(pipeline.StageIntake, pipeline.ActorUser, r.intakeOutput),
 		r.advance(pipeline.StateSized, pipeline.StatePlanned),
 		r.design,
-		r.gate(pipeline.StageDesign, func() string { return mustJSON(r.designOutput) }),
+		r.gate(pipeline.StageDesign, pipeline.ActorMimir, func() string { return mustJSON(r.designOutput) }),
 		r.advance(pipeline.StatePlanned, pipeline.StateDesigned),
 		r.createWorktree,
 		r.advance(pipeline.StateDesigned, pipeline.StateRunning),
 		r.code,
 		r.advance(pipeline.StateRunning, pipeline.StateReviewing),
-		r.gate(pipeline.StageReview, r.reviewOutput),
+		r.gate(pipeline.StageReview, pipeline.ActorSystem, r.reviewOutput),
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -172,10 +172,10 @@ func (r *run) code() error {
 }
 
 // gate stores a stage version, asks the human, and pins the approval to that version.
-func (r *run) gate(stage pipeline.Stage, output func() string) func() error {
+func (r *run) gate(stage pipeline.Stage, actor string, output func() string) func() error {
 	return func() error {
 		out := output()
-		version, err := r.d.Pipe.AddVersion(r.rep.TaskID, stage, out)
+		version, err := r.d.Pipe.AddVersionBy(r.rep.TaskID, stage, actor, out)
 		if err != nil {
 			return err
 		}
@@ -232,7 +232,7 @@ func runCode(ctx context.Context, d Deps, req Request, taskID string, design Des
 	}
 	rep.VerifyOK, rep.VerifyOutput = verify(ctx, d.Verify, rep.Worktree, req.CodeTimeout)
 	say(w, "verification ok=%v, %d files changed\n", rep.VerifyOK, len(rep.Files))
-	_, err = d.Pipe.AddVersion(taskID, pipeline.StageCode, mustJSON(map[string]any{
+	_, err = d.Pipe.AddVersionBy(taskID, pipeline.StageCode, pipeline.ActorCoder, mustJSON(map[string]any{
 		"summary": clip(out.Answer, maxSummaryChars), "files_changed": rep.Files, "verify_ok": rep.VerifyOK,
 	}))
 	return err
