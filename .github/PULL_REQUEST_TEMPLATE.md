@@ -49,12 +49,11 @@
 
 ## Checklist
 
-<!-- Tick every box. The `PR checklist` check fails while one is open. CI results are enforced by the required checks, so there is no box for them. -->
+<!-- Tick every box. The `PR checklist` check fails while one is open. Anything CI already enforces (format, vet, lint, tests, coverage) has no box. -->
 
 - [ ] The thinking path traces from the project goal to this change
 - [ ] Related issues and pull requests were searched and linked
-- [ ] Tests were written first and pass
-- [ ] `gofmt`, `go vet`, `golangci-lint` and `go test ./...` pass
+- [ ] Tests were written first
 - [ ] Contracts are synchronized across store, API and UI
 - [ ] Docs are updated when behavior or commands changed
 - [ ] This pull request has one concern; unrelated fixes are in their own pull request
