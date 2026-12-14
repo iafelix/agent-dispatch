@@ -8,7 +8,7 @@ Default theme and role artwork for the UI.
 
 Roles with artwork: odin, freya, mimir, thor, loki, tyr, saga, brokkr, heimdall, fenrir.
 
-`emblem.png` uses the silver wolf mark. The favicon set in `web/public/` is `favicon.svg`, three interlocked triangles (the mark on the wolf's chest) on a dark rounded square, drawn as simple shapes so it stays readable at 16 px. The role avatars stay human characters.
+`emblem.png` uses the silver wolf mark. The favicon set in `web/public/` is `favicon.svg`, the three interlocked triangles from the silver wolf mark, redrawn as vector shapes with a uniform stroke and equal gaps, on a dark rounded square so it stays readable at 16 px. The role avatars stay human characters.
 
 ## Provenance
 
