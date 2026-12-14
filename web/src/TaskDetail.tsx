@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import type { Api, Stage } from './api'
+import { CodeChanges } from './CodeChanges'
 import { useLoad } from './useLoad'
 
 interface Props {
@@ -10,12 +12,20 @@ interface Props {
 
 export function TaskDetail({ api, taskId, refreshKey, onSelect }: Props) {
   const detail = useLoad(() => api.task(taskId), [api, taskId, refreshKey])
+  const [showCode, setShowCode] = useState(false)
   if (detail.error !== null) return <p role="alert" className="error">{detail.error}</p>
   if (detail.data === null) return <p className="empty">Loading…</p>
   return (
     <section aria-labelledby="task-title">
       <h2 id="task-title">{detail.data.task.title}</h2>
       <p className="hint">State: {detail.data.task.state}</p>
+      {detail.data.task.branch && (
+        <>
+          <p className="hint">Branch: {detail.data.task.branch}</p>
+          <button type="button" aria-expanded={showCode} onClick={() => setShowCode(!showCode)}>Code changes</button>
+          {showCode && <CodeChanges api={api} taskId={taskId} refreshKey={refreshKey} />}
+        </>
+      )}
       {detail.data.versions.length === 0 && <p className="empty">No stage output yet.</p>}
       <ul className="list">
         {detail.data.versions.map((v) => (

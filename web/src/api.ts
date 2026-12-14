@@ -6,6 +6,7 @@ export interface TaskRow {
   title: string
   state: string
   created_at: string
+  branch?: string
 }
 
 export interface VersionRow {
@@ -44,6 +45,13 @@ export interface DiffResult {
   ops: DiffOp[]
 }
 
+export interface CodeDiff {
+  branch: string
+  files: string[]
+  patch: string
+  truncated: boolean
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -77,6 +85,7 @@ export function createApi(token: string, fetchFn: FetchFn = (input, init) => fet
     tasks: () => request<TaskRow[]>('GET', '/api/tasks'),
     task: (id: string) => request<TaskDetail>('GET', `/api/tasks/${enc(id)}`),
     approvals: () => request<VersionRow[]>('GET', '/api/approvals'),
+    codeDiff: (id: string) => request<CodeDiff>('GET', `/api/tasks/${enc(id)}/diff`),
     diff: (taskId: string, stage: Stage, v: number) => request<DiffResult>('GET', `${version(taskId, stage, v)}/diff`),
     approve: (taskId: string, stage: Stage, v: number) => request<unknown>('POST', `${version(taskId, stage, v)}/approve`),
     reject: (taskId: string, stage: Stage, v: number, reason: string) =>
