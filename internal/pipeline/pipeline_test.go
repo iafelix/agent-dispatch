@@ -479,3 +479,20 @@ func TestPurgeEventsRemovesOldRows(t *testing.T) {
 		t.Fatalf("remaining = %d", len(evs))
 	}
 }
+
+func TestGetVersionReturnsOneVersionOrNotFound(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	p.AddVersion(id, StageIntake, `{"a":1}`)
+	v2, _ := p.AddVersion(id, StageIntake, `{"a":2}`)
+	got, err := p.GetVersion(id, StageIntake, v2)
+	if err != nil || got.Version != v2 || got.Output != `{"a":2}` {
+		t.Fatalf("got = %+v, err = %v", got, err)
+	}
+	if _, err := p.GetVersion(id, StageIntake, 99); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown version: %v", err)
+	}
+	if _, err := p.GetVersion("ghost", StageIntake, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown task: %v", err)
+	}
+}

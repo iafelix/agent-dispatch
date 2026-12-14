@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iafelix/agent-dispatch/internal/diff"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
 )
@@ -668,5 +669,111 @@ func TestEventsStopWhenTheDatabaseFails(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream kept running after a database failure")
+	}
+}
+
+func (f *fixture) diff(t *testing.T, stage string, version int) *httptest.ResponseRecorder {
+	t.Helper()
+	return f.do(t, "GET", "/api/tasks/"+f.task+"/stages/"+stage+"/versions/"+itoa(version)+"/diff", "", nil)
+}
+
+type diffBody struct {
+	From    int       `json:"from"`
+	To      int       `json:"to"`
+	Added   int       `json:"added"`
+	Removed int       `json:"removed"`
+	Ops     []diff.Op `json:"ops"`
+}
+
+func TestDiffAgainstThePreviousVersion(t *testing.T) {
+	f := newFixture(t)
+	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"goal":"a","size":1}`)
+	v2, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"goal":"b","size":1}`)
+	rec := f.diff(t, "intake", v2)
+	var got diffBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if got.From != 1 || got.To != 2 || got.Added != 1 || got.Removed != 1 {
+		t.Fatalf("diff = %+v", got)
+	}
+	var changed []string
+	for _, op := range got.Ops {
+		if op.Kind != diff.Equal {
+			changed = append(changed, string(op.Kind)+op.Text)
+		}
+	}
+	if strings.Join(changed, "|") != `del  "goal": "a",|add  "goal": "b",` {
+		t.Fatalf("changed lines = %q", changed)
+	}
+}
+
+func TestDiffOfTheFirstVersionIsAllAdditions(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"goal":"a"}`)
+	var got diffBody
+	json.Unmarshal(f.diff(t, "intake", v).Body.Bytes(), &got)
+	if got.From != 0 || got.Removed != 0 || got.Added != len(got.Ops) || got.Added == 0 {
+		t.Fatalf("diff = %+v", got)
+	}
+}
+
+func TestDiffErrors(t *testing.T) {
+	f := newFixture(t)
+	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	if rec := f.diff(t, "intake", 9); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown version: %d", rec.Code)
+	}
+	if rec := f.diff(t, "bogus", 1); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad stage: %d", rec.Code)
+	}
+	if rec := f.do(t, "GET", "/api/tasks/ghost/stages/intake/versions/1/diff", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown task: %d", rec.Code)
+	}
+	if rec := f.do(t, "POST", "/api/tasks/"+f.task+"/stages/intake/versions/1/diff", "", nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("wrong method: %d", rec.Code)
+	}
+}
+
+func TestDiffRefusesOutputsTooLargeToCompare(t *testing.T) {
+	f := newFixture(t)
+	items := make([]string, diff.MaxLines+1)
+	big, _ := json.Marshal(items)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, string(big))
+	rec := f.diff(t, "intake", v)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "too large") {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDiffReportsADatabaseFailure(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	f.db.Exec(`ALTER TABLE stage_versions RENAME TO hidden`)
+	if rec := f.diff(t, "intake", v); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestDiffReportsAFailureReadingThePreviousVersion(t *testing.T) {
+	f := newFixture(t)
+	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	v2, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"a":1}`)
+	f.db.Exec(`DELETE FROM stage_versions WHERE version = 1`)
+	if rec := f.diff(t, "intake", v2); rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestDiffShowsStoredTextThatIsNotJSONUnchanged(t *testing.T) {
+	f := newFixture(t)
+	// The pipeline validates outputs, so this row can only come from a manual edit of the database.
+	if _, err := f.db.Exec(`INSERT INTO stage_versions(task_id, stage, version, output) VALUES (?, 'intake', 1, 'not json')`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	var got diffBody
+	rec := f.diff(t, "intake", 1)
+	if json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Ops) != 1 || got.Ops[0].Text != "not json" {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
 }
