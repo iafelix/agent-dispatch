@@ -1,0 +1,158 @@
+package worktree
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newRepo returns a repository with one commit on main and a manager rooted in a temp dir.
+func newRepo(t *testing.T) (*Manager, string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	root := filepath.Join(t.TempDir(), "worktrees")
+	return New(root), repo
+}
+
+func TestCreateMakesBranchAndWorktreeUnderRoot(t *testing.T) {
+	m, repo := newRepo(t)
+	path, err := m.Create(context.Background(), repo, "task-1", "feat/example", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(path) != m.Root {
+		t.Fatalf("path %q is not directly under root %q", path, m.Root)
+	}
+	if got := git(t, path, "branch", "--show-current"); got != "feat/example" {
+		t.Fatalf("branch = %q", got)
+	}
+}
+
+func TestCreateRejectsUnsafeInput(t *testing.T) {
+	m, repo := newRepo(t)
+	for _, c := range []struct{ name, id, branch, base string }{
+		{"path traversal in id", "../evil", "feat/x", "main"},
+		{"absolute id", "/etc", "feat/x", "main"},
+		{"empty id", "", "feat/x", "main"},
+		{"option-like branch", "t", "--force", "main"},
+		{"dotdot branch", "t", "feat/../x", "main"},
+		{"protected branch name", "t", "main", "main"},
+		{"option-like base", "t", "feat/x", "-x"},
+	} {
+		if _, err := m.Create(context.Background(), repo, c.id, c.branch, c.base); err == nil {
+			t.Errorf("%s: expected error", c.name)
+		}
+	}
+}
+
+func TestCreateFailsWhenBranchExists(t *testing.T) {
+	m, repo := newRepo(t)
+	if _, err := m.Create(context.Background(), repo, "t1", "feat/x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Create(context.Background(), repo, "t2", "feat/x", "main"); err == nil {
+		t.Fatal("expected error for an existing branch")
+	}
+}
+
+func TestRemoveTaskDeletesWorktreeAndBranch(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	if err := m.Remove(context.Background(), repo, "t1", "feat/x", KindTask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("worktree directory still exists")
+	}
+	if out := git(t, repo, "branch", "--list", "feat/x"); out != "" {
+		t.Fatalf("branch still exists: %q", out)
+	}
+}
+
+func TestRemovePromotionKeepsTheBranch(t *testing.T) {
+	m, repo := newRepo(t)
+	if _, err := m.Create(context.Background(), repo, "t1", "promote/stg", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(context.Background(), repo, "t1", "promote/stg", KindPromotion); err != nil {
+		t.Fatal(err)
+	}
+	if out := git(t, repo, "branch", "--list", "promote/stg"); out == "" {
+		t.Fatal("promotion branch must never be deleted")
+	}
+}
+
+func TestRemoveNeverDeletesProtectedBranches(t *testing.T) {
+	m, repo := newRepo(t)
+	git(t, repo, "branch", "staging")
+	if err := m.Remove(context.Background(), repo, "none", "staging", KindTask); err == nil {
+		t.Fatal("expected a refusal to delete a protected branch")
+	}
+	if out := git(t, repo, "branch", "--list", "staging"); out == "" {
+		t.Fatal("staging was deleted")
+	}
+}
+
+func TestRemoveRefusesDirtyWorktree(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	if err := os.WriteFile(filepath.Join(path, "wip.txt"), []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, path, "add", "wip.txt")
+	if err := m.Remove(context.Background(), repo, "t1", "feat/x", KindTask); err == nil {
+		t.Fatal("uncommitted work must not be discarded")
+	}
+	if _, err := os.Stat(filepath.Join(path, "wip.txt")); err != nil {
+		t.Fatal("work was lost")
+	}
+}
+
+func TestListShowsManagedWorktreesOnly(t *testing.T) {
+	m, repo := newRepo(t)
+	if _, err := m.Create(context.Background(), repo, "t1", "feat/x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.List(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Branch != "feat/x" || filepath.Base(got[0].Path) != "t1" {
+		t.Fatalf("list = %+v", got)
+	}
+}
+
+func TestRemoveUnknownTaskIsAnError(t *testing.T) {
+	m, repo := newRepo(t)
+	if err := m.Remove(context.Background(), repo, "ghost", "feat/x", KindTask); err == nil {
+		t.Fatal("expected error")
+	}
+}

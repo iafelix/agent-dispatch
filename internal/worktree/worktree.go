@@ -1,0 +1,147 @@
+// Package worktree creates and removes the git worktrees agents work in.
+package worktree
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Kind says what a branch is for, because cleanup differs.
+type Kind int
+
+// Branch kinds.
+const (
+	// KindTask is a task branch: the branch is deleted with its worktree.
+	KindTask Kind = iota
+	// KindPromotion is a promotion branch: it is never deleted.
+	KindPromotion
+)
+
+var (
+	safeID     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	safeRef    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	protected  = map[string]bool{"main": true, "master": true, "development": true, "staging": true}
+	errUnknown = errors.New("worktree: no managed worktree with that id")
+)
+
+// Manager keeps every worktree directly under Root.
+type Manager struct{ Root string }
+
+// New returns a Manager for the given root directory.
+func New(root string) *Manager { return &Manager{Root: root} }
+
+// Info describes one managed worktree.
+type Info struct {
+	Path   string
+	Branch string
+}
+
+// Create adds a worktree for taskID on a new branch cut from base and returns its path.
+func (m *Manager) Create(ctx context.Context, repo, taskID, branch, base string) (string, error) {
+	if !safeID.MatchString(taskID) || strings.Contains(taskID, "..") {
+		return "", fmt.Errorf("worktree: unsafe task id %q", taskID)
+	}
+	if err := validRef(ctx, repo, branch); err != nil {
+		return "", err
+	}
+	if protected[branch] {
+		return "", fmt.Errorf("worktree: %q is a protected branch name", branch)
+	}
+	if err := validRef(ctx, repo, base); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(m.Root, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(m.Root, taskID)
+	if _, err := run(ctx, repo, "worktree", "add", "-b", branch, path, base); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// Remove deletes the worktree. It refuses to discard uncommitted work. A task
+// branch is deleted with it; a promotion branch and the protected branches never are.
+func (m *Manager) Remove(ctx context.Context, repo, taskID, branch string, kind Kind) error {
+	if kind == KindTask && protected[branch] {
+		return fmt.Errorf("worktree: refusing to delete protected branch %q", branch)
+	}
+	if !safeID.MatchString(taskID) || strings.Contains(taskID, "..") {
+		return fmt.Errorf("worktree: unsafe task id %q", taskID)
+	}
+	path := filepath.Join(m.Root, taskID)
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("%w: %s", errUnknown, taskID)
+	}
+	if _, err := run(ctx, repo, "worktree", "remove", path); err != nil {
+		return err
+	}
+	if kind == KindPromotion {
+		return nil
+	}
+	// Squash merges leave the branch unmerged in git's view, so -d would refuse.
+	// Callers remove only after the pull request is merged and approved.
+	_, err := run(ctx, repo, "branch", "-D", branch)
+	return err
+}
+
+// List returns the worktrees under Root.
+func (m *Manager) List(ctx context.Context, repo string) ([]Info, error) {
+	out, err := run(ctx, repo, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.EvalSymlinks(m.Root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var infos []Info
+	var cur Info
+	flush := func() {
+		if cur.Path != "" && filepath.Dir(cur.Path) == root {
+			infos = append(infos, cur)
+		}
+		cur = Info{}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			flush()
+			cur.Path = strings.TrimPrefix(line, "worktree ")
+		case strings.HasPrefix(line, "branch refs/heads/"):
+			cur.Branch = strings.TrimPrefix(line, "branch refs/heads/")
+		}
+	}
+	flush()
+	return infos, nil
+}
+
+func validRef(ctx context.Context, repo, ref string) error {
+	if !safeRef.MatchString(ref) || strings.Contains(ref, "..") {
+		return fmt.Errorf("worktree: unsafe ref %q", ref)
+	}
+	if _, err := run(ctx, repo, "check-ref-format", "refs/heads/"+ref); err != nil {
+		return fmt.Errorf("worktree: invalid ref %q", ref)
+	}
+	return nil
+}
+
+func run(ctx context.Context, repo string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
