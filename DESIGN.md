@@ -39,4 +39,7 @@ A lean Go service with a React UI that runs AI agent tasks in parallel, tracks t
 ## Open questions
 
 - Role-based agents or one agent per task.
-- How much of the review pass runs as a separate model.
+
+## Decisions
+
+- Review runs as a separate pass on a different model than the author. It receives only the diff, the acceptance criteria and the test results. The task cannot reach `merged` until review and CI are green, enforced in `internal/gates`.
