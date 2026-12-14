@@ -126,6 +126,31 @@ func (m *Manager) List(ctx context.Context, repo string) ([]Info, error) {
 	return infos, nil
 }
 
+// Changed lists the files modified or added in a managed worktree, one path per entry.
+func (m *Manager) Changed(ctx context.Context, path string) ([]string, error) {
+	if filepath.Dir(filepath.Clean(path)) != filepath.Clean(m.Root) {
+		return nil, fmt.Errorf("worktree: %q is not a managed worktree", path)
+	}
+	out, err := run(ctx, path, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) <= 3 {
+			continue
+		}
+		files = append(files, entry[3:])
+		// A rename or copy is followed by its original path as a separate entry.
+		if entry[0] == 'R' || entry[0] == 'C' {
+			i++
+		}
+	}
+	return files, nil
+}
+
 func validRef(ctx context.Context, repo, ref string) error {
 	if !safeRef.MatchString(ref) || strings.Contains(ref, "..") {
 		return fmt.Errorf("worktree: unsafe ref %q", ref)
