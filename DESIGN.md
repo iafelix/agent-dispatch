@@ -108,9 +108,76 @@ Lessons from the Paperclip `{id}` badge bug: agent text is untrusted. The UI ren
 
 ## Security
 
-- The HTTP API binds to localhost only and requires a token. Logs stream over server-sent events.
-- Agents run with the user's existing CLI credentials. Nothing stores secrets.
-- Each run gets a minimal environment and its own worktree.
+- Agent input is untrusted: cards, issues, repo files and web content can carry prompt injection. An agent is treated as an unprivileged process.
+- Agents hold no tracker or push credentials. Go performs every tracker write, push and PR creation after approval, using the user's `gh`, `az` and `glab` sessions. The agent environment is an allowlist with no tokens, and the engine gets a tool and command allowlist with network access denied by default.
+- Each run gets a minimal environment, its own worktree, a timeout, a process-group kill and CPU and disk limits. Tests and agent-written code run with the same limits, in a container when available.
+- The HTTP API binds to localhost only and requires a token sent as a bearer header, never a wildcard CORS policy. It checks `Host` and `Origin` to block DNS rebinding and CSRF. The token file has `0600` permissions. Logs stream over server-sent events.
+- Nothing stores secrets in SQLite. Logs and stored prompts are redacted on write for tokens, emails and other personal data. A retention period and a `purge` command remove old runs.
+- Identity: before any commit, Go checks the repo's git identity against a per-repo allowed identity and refuses a mismatch, so a personal repo never gets a work identity.
+- Stage outputs from agents are untrusted data. They are validated against schemas and never executed or interpolated into commands.
+
+## Stage output schemas
+
+Every stage output that Go consumes is JSON with a versioned schema: intake (goals, scope, tasks with size, order, dependencies and files), design (decisions, files touched, test plan), code (summary, files changed, test results) and review (severity, file, line, message). Go validates each one and retries once if malformed. Declared "files touched" are a hint only: overlap is re-checked from the real diff, and git conflicts are the final arbiter.
+
+## Staleness and invalidation
+
+- Editing or re-approving a stage output marks every later stage that used the old version `stale` and cancels its in-flight runs.
+- A stale stage cannot be approved or merged. The UI shows which version it was built on and offers Rerun on the new version.
+- Approval and cancellation are compare-and-set on the version number in one SQLite transaction, so two actions never race.
+
+## Side effects and idempotency
+
+- Every external write (tracker card or comment, push, PR creation, worktree removal) goes through an outbox table with an idempotency key, written in the same transaction as the state change.
+- Recovery reconciles before retrying: it looks up the remote object by key (a marker in the card or PR body, or the branch name) and adopts it instead of creating a duplicate.
+- Cleanup is PR-type-aware: it removes the branch and worktree for task PRs, and never deletes branches involved in promotion PRs.
+
+## Repository config
+
+A per-repo config file records: tracker type and project, default branch, branch flow (for example development, staging, main, or none), allowed git identity, test, lint and build commands, required CI check names, merge method and a Sonar project key if any. Every task and run carries a repo ID from the first migration, so multi-repo work needs no schema change later.
+
+## Cost and usage accuracy
+
+- Milestone 2 starts with a spike that checks what token and cost data each engine CLI reports. Where it reports none, budgets fall back to estimates plus hard limits on wall-clock time and call count, and the UI labels the numbers as estimates.
+- Rate limits and quota exhaustion are detected, trigger backoff, and pause new runs. A configured fallback model is used only after approval. A daily spend alert and a global pause and emergency stop are always available.
+
+## Merge-time behavior
+
+- Go polls CI and waits for the required checks.
+- Comments from review bots and quality gates (Sonar, Greptile) are summarized into a fix stage that needs approval.
+- If the base branch moved, Go rebases and reruns review and CI before merging.
+- Rebase conflicts stop the task and ask the user.
+- Branch flow comes from the repo config.
+
+## Data handling
+
+- SQLite runs in WAL mode with one writer, a busy timeout and foreign keys on.
+- Migrations are numbered and forward-only, with an automatic backup before each one.
+- `dispatch backup` and `dispatch restore` are tested. Config has a version and migrates with the binary.
+
+## Operations and observability
+
+- Structured logs with run IDs, a `/healthz` endpoint, local metrics (runs, failures, cost, approval latency) and a per-run trace view.
+- Releases: semantic versions, signed binaries, an SBOM, `dispatch --version` and a documented upgrade path.
+- Cancel and pause for a single task and for everything.
+
+## Tracker model
+
+A common task model (id, repo, title, state, size, tracker reference) maps to ADO, GitHub and GitLab states in one table per tracker. Tracker-specific fields live in an extension column. The standing ADO rules apply only to the ADO mapper.
+
+## UI quality
+
+Keyboard-driven approvals, accessibility checks in CI, a Playwright smoke test, and large diffs and logs rendered with virtualization so the page never freezes.
+
+## Success metrics and decision point
+
+Compared against Paperclip on the same tasks: cost per task, time to approval, failure and rework rate, and the share of tasks that finish without manual repair. Milestone 2.5 runs one real task end to end through a stub UI. If it is not clearly better or cheaper, stop before building the rest.
+
+## Open checks
+
+- Confirm that the Copilot, Claude and Codex CLI terms allow headless use under the account in use, especially a work license.
+- Verify what the pr-observer code offers for reuse before copying anything.
+- Decide whether Sonar is used for this private repo, and at what cost.
 
 ## Engineering baseline
 
@@ -173,6 +240,8 @@ Documentation
 - `internal/scheduler`: worker pool, limits, retries and recovery.
 - `internal/budget`: token caps and cost accounting.
 - `internal/notify`: desktop and webhook notices.
+- `internal/outbox`: idempotent external writes and reconciliation.
+- `internal/security`: redaction, identity checks, allowlists and request checks.
 - `internal/api`: HTTP and SSE API.
 - `web/`: React UI.
 
@@ -183,20 +252,24 @@ Documentation
 ## Milestones
 
 0. Engineering baseline: contributing and agent rules, templates, CI, security scans, dependency updates.
-1. Store, versioned stage records, the state machine and a `status` CLI.
-2. Engine runner, worktree lifecycle, budgets and recovery.
+1. Store (WAL, numbered migrations, backup), versioned stage records with staleness rules, the outbox, the state machine, repo config and a `status` CLI.
+2. Engine runner, worktree lifecycle, budgets and recovery. Starts with the usage-reporting spike and the sandbox and limits.
+
+2.5. Decision point: one real task end to end through a stub UI, measured against Paperclip.
 3. Minimal UI over the HTTP and SSE API: task list, pending approvals inbox, stage view with diff, approve, request changes, edit, reject, live logs.
 4. Intake and sizing.
 5. Task creation against ADO, GitHub and GitLab with preview and approval.
 6. Architect stage and file-overlap handling.
 7. Code stage with parallel scheduling and context packs.
-8. Review stage, gates and standing rules.
+8. Review stage, gates, standing rules and bot-comment fix loop.
 9. Tracker sync and merge flow.
 10. Notifications, audit views, evaluation metrics and templates.
-11. Multi-repo work requests.
+11. Multi-repo work requests, release workflow, signed binaries and SBOM.
 
 ## Backlog
 
 - Evaluation loop: how often each stage's output is edited or rejected, per model.
 - Per-repo and per-work-type templates for breakdowns and designs.
 - Optional cheap-model sizing check.
+- Provider fallback and quota-aware scheduling.
+- Self-update.
