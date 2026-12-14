@@ -14,6 +14,15 @@ go run ./cmd/dispatch backup data/backup.db  # consistent copy of the database
 
 The database defaults to `data/dispatch.db`; pass `--db <path>` to change it.
 
+## Web UI
+
+```bash
+go run ./cmd/dispatch serve     # the API, with its token in data/api-token
+cd web && npm ci && npm run dev # the UI on http://localhost:5173, proxying /api to the server
+```
+
+Open the UI, paste the token once (it stays in that tab only), and use the approvals inbox, the task list and the stage view with its diff and the approve, request changes, edit and reject actions. The UI is not embedded in the binary yet.
+
 ## Check your changes
 
 ```bash

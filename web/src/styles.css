@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ad-bg); color: var(--ad-text); font: 15px/1.5 system-ui, sans-serif; }
+h1, h2 { margin: 0 0 0.5rem; font-weight: 600; }
+h1 { font-size: 1.1rem; }
+h2 { font-size: 1.05rem; }
+button { background: var(--ad-elevated); color: var(--ad-text); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.4rem 0.8rem; cursor: pointer; font: inherit; }
+button:hover { border-color: var(--ad-primary); }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--ad-primary); outline-offset: 2px; }
+button[aria-pressed='true'] { background: var(--ad-primary); color: var(--ad-bg); border-color: var(--ad-primary); }
+input, textarea { width: 100%; background: var(--ad-surface); color: var(--ad-text); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.5rem; font: inherit; }
+textarea { font-family: ui-monospace, monospace; }
+label { display: block; margin: 0.75rem 0 0.25rem; color: var(--ad-text-secondary); }
+.gate { max-width: 24rem; margin: 10vh auto; padding: 1.5rem; background: var(--ad-surface); border: 1px solid var(--ad-border); border-radius: 10px; }
+.shell { display: grid; grid-template-columns: 22rem 1fr; grid-template-rows: auto 1fr; min-height: 100vh; }
+header { grid-column: 1 / -1; display: flex; gap: 1rem; align-items: center; padding: 0.6rem 1rem; background: var(--ad-sidebar); border-bottom: 1px solid var(--ad-border); }
+header nav { display: flex; gap: 0.5rem; flex: 1; }
+aside { padding: 1rem; background: var(--ad-sidebar); border-right: 1px solid var(--ad-border); }
+main { padding: 1rem 1.5rem; }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.list button { width: 100%; text-align: left; }
+.stage { color: var(--ad-primary); font-weight: 600; }
+.state { font-size: 0.8rem; color: var(--ad-text-secondary); }
+.state-blocked, .state-failed { color: var(--ad-error); }
+.state-merged, .state-cleaned { color: var(--ad-success); }
+.hint, .empty { color: var(--ad-text-secondary); font-size: 0.9rem; }
+.error { color: var(--ad-error); }
+.badges { list-style: none; padding: 0; margin: 0 0 0.75rem; display: grid; gap: 0.25rem; color: var(--ad-warning); }
+.diff { background: var(--ad-surface); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.5rem 0; overflow: auto; font: 13px/1.5 ui-monospace, monospace; }
+.diff div { padding: 0 0.75rem; white-space: pre-wrap; }
+.diff-add { background: rgb(52 211 153 / 14%); }
+.diff-del { background: rgb(248 113 113 / 14%); }
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; }
+@media (max-width: 48rem) { .shell { grid-template-columns: 1fr; } aside { border-right: 0; } }
