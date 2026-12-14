@@ -228,3 +228,19 @@ func TestApproverErrorStopsTheRun(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestRunNamesTheRepositoryFromItsDirectoryWhenGivenDot(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	t.Chdir(e.repo)
+	req := e.request()
+	req.RepoPath = "."
+	var stages []string
+	rep, err := Run(context.Background(), e.deps, req, approveAll(&stages), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := e.db.QueryRow(`SELECT repo_id FROM tasks WHERE id = ?`, rep.TaskID).Scan(&id); err != nil || id != "example-repo" {
+		t.Fatalf("repo id = %q, err = %v", id, err)
+	}
+}
