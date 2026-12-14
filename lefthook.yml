@@ -40,7 +40,13 @@ pre-push:
     - name: web
       run: |
         test -f web/package.json || { echo "no web package yet"; exit 0; }
-        cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+        (cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build)
+        # The binary must embed the UI that was just built.
+        bin=$(mktemp)
+        go build -o "$bin" ./cmd/dispatch && grep -q '<title>agent-dispatch</title>' "$bin"
+        status=$?
+        rm -f "$bin"
+        exit $status
 
     # CI: Secret scan / Gitleaks. Scans the history of HEAD, not stale local refs.
     - name: gitleaks
