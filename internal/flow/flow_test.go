@@ -371,3 +371,37 @@ func TestRegisterRepoReportsAnUnresolvablePath(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestRunRecordsTheTaskBranchAndWorktree(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	var stages []string
+	rep, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, path, err := e.deps.Pipe.Worktree(rep.TaskID)
+	if err != nil || branch != rep.Branch || path != rep.Worktree {
+		t.Fatalf("recorded %q %q, report has %q %q, err = %v", branch, path, rep.Branch, rep.Worktree, err)
+	}
+}
+
+func TestRunReportsAFailureRecordingTheWorktree(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	if _, err := e.db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE OF branch ON tasks BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); err == nil || !strings.Contains(err.Error(), "injected") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunReportsAWorktreeThatCannotBeCreated(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	req := e.request()
+	req.Base = "no-such-branch"
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, req, approveAll(&stages), io.Discard); err == nil {
+		t.Fatal("expected an error for an unknown base branch")
+	}
+}

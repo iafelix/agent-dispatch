@@ -40,7 +40,7 @@ func try(args []string, out io.Writer) error {
 	model := fs.String("model", "", "model to use; empty lets the CLI choose")
 	base := fs.String("base", "main", "branch to cut the task branch from")
 	cmd := fs.String("copilot", "copilot", "Copilot CLI command")
-	wtRoot := fs.String("worktrees", "data/worktrees", "directory for task worktrees")
+	wtRoot := fs.String("worktrees", defaultWorktrees, "directory for task worktrees")
 	verifyCmd := fs.String("verify", "go test ./...", "command run in the worktree after the code stage")
 	maxCredits := fs.Int("max-credits", 0, "hard AI credit cap per run (0 means none; the CLI minimum is 30)")
 	designTimeout := fs.Duration("design-timeout", defaultDesignTimeout, "wall-clock limit for the design stage")

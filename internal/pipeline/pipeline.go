@@ -264,6 +264,8 @@ type TaskRow struct {
 	Title     string `json:"title"`
 	State     State  `json:"state"`
 	CreatedAt string `json:"created_at"`
+	// Branch is the task branch once a worktree exists. The worktree path stays on the server.
+	Branch string `json:"branch,omitempty"`
 }
 
 // VersionRow is one stored stage output.
@@ -289,9 +291,9 @@ type VersionRow struct {
 func (p *Pipeline) ListTasks() ([]TaskRow, error) {
 	return store.Collect(p.db, func(r *sql.Rows) (TaskRow, error) {
 		var t TaskRow
-		err := r.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt)
+		err := r.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt, &t.Branch)
 		return t, err
-	}, `SELECT id, repo_id, title, state, created_at FROM tasks ORDER BY created_at DESC, rowid DESC`)
+	}, `SELECT id, repo_id, title, state, created_at, COALESCE(branch, '') FROM tasks ORDER BY created_at DESC, rowid DESC`)
 }
 
 const versionColumns = `task_id, stage, version, output, stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at,
@@ -485,4 +487,25 @@ func (p *Pipeline) PurgeEvents(maxAge time.Duration) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// SetWorktree records the branch and worktree path a task works in.
+func (p *Pipeline) SetWorktree(taskID, branch, path string) error {
+	res, err := p.db.Exec(`UPDATE tasks SET branch = ?, worktree = ? WHERE id = ?`, branch, path, taskID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Worktree returns the branch and worktree path of a task, or ErrNotFound when it has none.
+func (p *Pipeline) Worktree(taskID string) (branch, path string, err error) {
+	err = p.db.QueryRow(`SELECT branch, worktree FROM tasks WHERE id = ? AND worktree IS NOT NULL`, taskID).Scan(&branch, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	return branch, path, err
 }

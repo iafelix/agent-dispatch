@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -494,5 +495,37 @@ func TestGetVersionReturnsOneVersionOrNotFound(t *testing.T) {
 	}
 	if _, err := p.GetVersion("ghost", StageIntake, 1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown task: %v", err)
+	}
+}
+
+func TestSetWorktreeRecordsTheBranchAndPath(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	if _, _, err := p.Worktree(id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a task without a worktree: %v", err)
+	}
+	if err := p.SetWorktree(id, "task/abc", "/data/worktrees/abc"); err != nil {
+		t.Fatal(err)
+	}
+	branch, path, err := p.Worktree(id)
+	if err != nil || branch != "task/abc" || path != "/data/worktrees/abc" {
+		t.Fatalf("branch = %q, path = %q, err = %v", branch, path, err)
+	}
+	tasks, _ := p.ListTasks()
+	if tasks[0].Branch != "task/abc" {
+		t.Fatalf("the branch must be listed: %+v", tasks[0])
+	}
+	if b, err := json.Marshal(tasks[0]); err != nil || strings.Contains(string(b), "/data/worktrees") {
+		t.Fatalf("the path must never be serialized: %s, %v", b, err)
+	}
+}
+
+func TestSetWorktreeAndWorktreeRejectAnUnknownTask(t *testing.T) {
+	p := newPipeline(t)
+	if err := p.SetWorktree("ghost", "b", "/p"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set: %v", err)
+	}
+	if _, _, err := p.Worktree("ghost"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get: %v", err)
 	}
 }

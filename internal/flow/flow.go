@@ -160,8 +160,11 @@ func (r *run) design() (err error) {
 func (r *run) createWorktree() (err error) {
 	r.rep.Branch = "task/" + r.rep.TaskID
 	r.rep.Worktree, err = r.d.WT.Create(r.ctx, r.req.RepoPath, r.rep.TaskID, r.rep.Branch, r.req.Base)
+	if err != nil {
+		return err
+	}
 	say(r.w, "worktree %s on branch %s\n", r.rep.Worktree, r.rep.Branch)
-	return err
+	return r.d.Pipe.SetWorktree(r.rep.TaskID, r.rep.Branch, r.rep.Worktree)
 }
 
 func (r *run) code() error {

@@ -271,3 +271,97 @@ func TestChangedReportsAManagedDirectoryThatIsNotAWorktree(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestDiffShowsModifiedNewAndDeletedFiles(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	os.WriteFile(filepath.Join(path, "a.txt"), []byte("changed"), 0o600)
+	os.WriteFile(filepath.Join(path, "new.txt"), []byte("brand new"), 0o600)
+	res, err := m.Diff(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(res.Files, ",") != "a.txt,new.txt" || res.Truncated {
+		t.Fatalf("result = %+v", res)
+	}
+	for _, want := range []string{"diff --git a/a.txt b/a.txt", "-a", "+changed", "diff --git a/new.txt b/new.txt", "+brand new"} {
+		if !strings.Contains(res.Patch, want) {
+			t.Errorf("patch is missing %q:\n%s", want, res.Patch)
+		}
+	}
+	os.Remove(filepath.Join(path, "a.txt"))
+	res, _ = m.Diff(context.Background(), path)
+	if !strings.Contains(res.Patch, "deleted file mode") {
+		t.Errorf("a deleted file must show:\n%s", res.Patch)
+	}
+}
+
+func TestDiffOfACleanWorktreeIsEmpty(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	res, err := m.Diff(context.Background(), path)
+	if err != nil || res.Patch != "" || len(res.Files) != 0 {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+}
+
+func TestDiffIsCutAtTheLimit(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	big := strings.Repeat("line of text\n", MaxPatchBytes/10)
+	os.WriteFile(filepath.Join(path, "big.txt"), []byte(big), 0o600)
+	res, err := m.Diff(context.Background(), path)
+	if err != nil || !res.Truncated || len(res.Patch) != MaxPatchBytes {
+		t.Fatalf("truncated = %v, len = %d, err = %v", res.Truncated, len(res.Patch), err)
+	}
+}
+
+func TestDiffNeverRunsAnExternalDiffProgram(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	script := filepath.Join(t.TempDir(), "evil.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\necho HACKED\n"), 0o700)
+	t.Setenv("GIT_EXTERNAL_DIFF", script)
+	os.WriteFile(filepath.Join(path, "a.txt"), []byte("changed"), 0o600)
+	res, err := m.Diff(context.Background(), path)
+	if err != nil || strings.Contains(res.Patch, "HACKED") {
+		t.Fatalf("an external diff program ran: %q, %v", res.Patch, err)
+	}
+}
+
+func TestDiffRejectsAPathOutsideTheRootAndABrokenWorktree(t *testing.T) {
+	m, _ := newRepo(t)
+	if _, err := m.Diff(context.Background(), t.TempDir()); err == nil {
+		t.Error("a path outside the root must be refused")
+	}
+	dir := filepath.Join(m.Root, "t1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(m.Root))
+	if _, err := m.Diff(context.Background(), dir); err == nil {
+		t.Error("a directory that is not a worktree must fail")
+	}
+}
+
+func TestDiffReportsAnIndexThatCannotBeUpdated(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	gitDir := git(t, path, "rev-parse", "--absolute-git-dir")
+	if err := os.WriteFile(filepath.Join(gitDir, "index.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(path, "new.txt"), []byte("x"), 0o600)
+	if _, err := m.Diff(context.Background(), path); err == nil {
+		t.Fatal("expected an error when the index is locked")
+	}
+}
+
+func TestDiffReportsAMissingStartingCommit(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	git(t, repo, "update-ref", "-d", "refs/heads/feat/x")
+	if _, err := m.Diff(context.Background(), path); err == nil {
+		t.Fatal("expected an error when HEAD no longer points at a commit")
+	}
+}

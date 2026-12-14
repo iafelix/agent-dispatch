@@ -1,0 +1,2 @@
+ALTER TABLE tasks ADD COLUMN branch TEXT;
+ALTER TABLE tasks ADD COLUMN worktree TEXT;
