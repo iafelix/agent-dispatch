@@ -57,6 +57,7 @@
 - [ ] `gofmt`, `go vet`, `golangci-lint` and `go test ./...` pass
 - [ ] Contracts are synchronized across store, API and UI
 - [ ] Docs are updated when behavior or commands changed
+- [ ] This pull request has one concern; unrelated fixes are in their own pull request
 - [ ] The branch name describes the change and has no private identifiers
 - [ ] No secrets, private identifiers or screenshots in this change
 - [ ] Review comments are addressed, or there are none

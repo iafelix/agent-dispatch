@@ -51,6 +51,7 @@ Commits made through the GitHub API use the GraphQL `createCommitOnBranch` mutat
 
 - Fill in every section of the pull request template.
 - Tick every checklist box. The `PR checklist` check fails while a box is open or the checklist is missing. If a box does not apply, say why next to it and tick it.
+- One concern per pull request. A separate bug, refactor or cleanup found along the way goes in its own pull request, even when it is small. Open the follow-up pull request and link it instead of folding it in.
 - Keep each commit focused. Do not bundle an unrelated refactor into a fix. A real bug found next to your change goes in a separate commit.
 - State the assumption when the request is ambiguous, and list what you deliberately did not touch.
 - Call out any hard invariant the change comes near.

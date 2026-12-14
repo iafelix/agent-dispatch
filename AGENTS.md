@@ -34,6 +34,7 @@ Breaking one is a security or data regression. If a change touches one, say so i
 - **Test first.** Write the failing test, make it pass, keep `go test ./...` green. For a bug, prove the fix red and green: reproduce, write a failing test, fix, confirm the test passes, repeat the reproduction.
 - **No test reaches the network or a real agent.** Store tests use in-memory SQLite. Engine tests use a fake executable. Tracker tests use recorded fixtures.
 - **Simplicity over structure.** No interface with one implementation, no factory for one product, no config knob for a value that never changes.
+- **One concern per pull request.** A bug, refactor or cleanup found along the way goes in its own pull request. Split the change before opening the pull request, not after review.
 - **Scope discipline.** Change only what the task needs. No drive-by refactors, renames or reformatting. Do not delete code that only looks unused, and say so in the pull request.
 - **Match the codebase.** Small files, small functions, early returns, named constants. Fail fast and loud. No catch-all error swallowing.
 - **Comments explain business intent or a non-obvious decision**, never what the code plainly says.
