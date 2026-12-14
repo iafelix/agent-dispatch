@@ -34,8 +34,14 @@ var (
 // Manager keeps every worktree directly under Root.
 type Manager struct{ Root string }
 
-// New returns a Manager for the given root directory.
-func New(root string) *Manager { return &Manager{Root: root} }
+// New returns a Manager for the given root directory. The root is made absolute here, because git
+// runs inside the repository and would otherwise read a relative path from there.
+func New(root string) *Manager {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	return &Manager{Root: root}
+}
 
 // Info describes one managed worktree.
 type Info struct {

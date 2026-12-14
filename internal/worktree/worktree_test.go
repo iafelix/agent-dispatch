@@ -365,3 +365,29 @@ func TestDiffReportsAMissingStartingCommit(t *testing.T) {
 		t.Fatal("expected an error when HEAD no longer points at a commit")
 	}
 }
+
+func TestARelativeRootIsResolvedAgainstTheCallersDirectory(t *testing.T) {
+	_, repo := newRepo(t)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	m := New("worktrees")
+	if !filepath.IsAbs(m.Root) {
+		t.Fatalf("root = %q must be absolute", m.Root)
+	}
+	path, err := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// git runs inside the repository, so a relative path would have been placed under it.
+	if _, err := os.Stat(filepath.Join(repo, "worktrees")); err == nil {
+		t.Fatal("the worktree was created inside the repository")
+	}
+	want, _ := filepath.EvalSymlinks(filepath.Join(cwd, "worktrees", "t1"))
+	got, _ := filepath.EvalSymlinks(path)
+	if got != want {
+		t.Fatalf("path = %q, want %q", got, want)
+	}
+	if files, err := m.Changed(context.Background(), path); err != nil || len(files) != 0 {
+		t.Fatalf("files = %v, err = %v", files, err)
+	}
+}
