@@ -52,6 +52,7 @@ var (
 	ErrResolved          = errors.New("stage output was already rejected or sent back")
 	ErrRevisionCap       = errors.New("automatic revisions are capped; edit the output by hand")
 	ErrInvalidInput      = errors.New("invalid input")
+	ErrNotFound          = errors.New("not found")
 )
 
 // MaxRevisions is how many times changes can be requested on one stage before the user must edit by hand.
@@ -299,6 +300,19 @@ const versionColumns = `task_id, stage, version, output, stale, COALESCE(approve
 // Versions returns every stage version of a task in creation order.
 func (p *Pipeline) Versions(taskID string) ([]VersionRow, error) {
 	return p.queryVersions(`SELECT `+versionColumns+` FROM stage_versions WHERE task_id = ? ORDER BY created_at, rowid`, taskID)
+}
+
+// GetVersion returns one stage version, or ErrNotFound.
+func (p *Pipeline) GetVersion(taskID string, stage Stage, version int) (VersionRow, error) {
+	rows, err := p.queryVersions(
+		`SELECT `+versionColumns+` FROM stage_versions WHERE task_id = ? AND stage = ? AND version = ?`, taskID, stage, version)
+	if err != nil {
+		return VersionRow{}, err
+	}
+	if len(rows) == 0 {
+		return VersionRow{}, ErrNotFound
+	}
+	return rows[0], nil
 }
 
 // Pending is the approvals inbox: the latest version of each stage that is

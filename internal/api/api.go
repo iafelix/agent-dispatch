@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iafelix/agent-dispatch/internal/diff"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 )
 
@@ -60,6 +62,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /api/approvals", s.listApprovals)
 	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("GET /api/tasks/{id}/stages/{stage}/versions/{version}/diff", s.versionDiff)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/reject", s.reject)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/request-changes", s.requestChanges)
@@ -163,6 +166,48 @@ func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
 	reply(w, http.StatusOK, pending)
 }
 
+// versionDiff compares a stage output with the previous version of the same stage, line by
+// line on the indented JSON. The first version is compared with nothing.
+func (s *Server) versionDiff(w http.ResponseWriter, r *http.Request) {
+	stage, version, ok := target(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	current, err := s.pipe.GetVersion(id, stage, version)
+	if err != nil {
+		finish(w, err, nil)
+		return
+	}
+	previous := ""
+	if version > 1 {
+		prev, err := s.pipe.GetVersion(id, stage, version-1)
+		if err != nil {
+			finish(w, err, nil)
+			return
+		}
+		previous = indent(prev.Output)
+	}
+	ops, err := diff.Lines(previous, indent(current.Output))
+	if err != nil {
+		finish(w, err, nil)
+		return
+	}
+	added, removed := diff.Counts(ops)
+	reply(w, http.StatusOK, map[string]any{"stage": stage, "from": max(version-1, 0), "to": version, "added": added, "removed": removed, "ops": ops})
+}
+
+// indent pretty-prints stored JSON so a change shows on its own line. Stored outputs are
+// validated on the way in, so Indent only fails for data written another way; it then
+// returns the text unchanged.
+func indent(raw string) string {
+	var out bytes.Buffer
+	if err := json.Indent(&out, []byte(raw), "", "  "); err != nil {
+		return raw
+	}
+	return out.String()
+}
+
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	stage, version, ok := target(w, r)
 	if !ok {
@@ -255,6 +300,10 @@ func finish(w http.ResponseWriter, err error, ok any) {
 		fail(w, http.StatusConflict, "the revision cap is reached; edit the output by hand")
 	case errors.Is(err, pipeline.ErrConflict):
 		fail(w, http.StatusConflict, "the version is not the latest or does not exist")
+	case errors.Is(err, pipeline.ErrNotFound):
+		fail(w, http.StatusNotFound, "version not found")
+	case errors.Is(err, diff.ErrTooLarge):
+		fail(w, http.StatusUnprocessableEntity, "the versions are too large to compare")
 	case errors.Is(err, pipeline.ErrInvalidInput):
 		fail(w, http.StatusBadRequest, err.Error())
 	default:
