@@ -49,6 +49,8 @@
 
 ## Checklist
 
+<!-- Tick every box. The `PR checklist` check fails while one is open. CI results are enforced by the required checks, so there is no box for them. -->
+
 - [ ] The thinking path traces from the project goal to this change
 - [ ] Related issues and pull requests were searched and linked
 - [ ] Tests were written first and pass
@@ -57,5 +59,4 @@
 - [ ] Docs are updated when behavior or commands changed
 - [ ] The branch name describes the change and has no private identifiers
 - [ ] No secrets, private identifiers or screenshots in this change
-- [ ] All CI checks are green, including the coverage gate
-- [ ] Review comments are addressed before requesting merge
+- [ ] Review comments are addressed, or there are none

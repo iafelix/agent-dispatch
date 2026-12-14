@@ -1,0 +1,34 @@
+name: PR checklist
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  checklist:
+    name: PR checklist
+    runs-on: ubuntu-latest
+    # Dependabot pull requests have no template to fill in.
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - name: Every checklist box must be ticked
+        env:
+          # The body reaches the script only through the environment, never as inline code.
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          body=$(printf '%s' "$PR_BODY" | tr -d '\r')
+          unchecked=$(printf '%s\n' "$body" | grep -E '^[[:space:]]*[-*] \[ \]' || true)
+          checked=$(printf '%s\n' "$body" | grep -c -E '^[[:space:]]*[-*] \[[xX]\]' || true)
+          if [ "$checked" -eq 0 ] && [ -z "$unchecked" ]; then
+            echo "The pull request description has no checklist. Use the pull request template."
+            exit 1
+          fi
+          if [ -n "$unchecked" ]; then
+            echo "These checklist items are not ticked:"
+            printf '%s\n' "$unchecked"
+            exit 1
+          fi
+          echo "All $checked checklist items are ticked."
