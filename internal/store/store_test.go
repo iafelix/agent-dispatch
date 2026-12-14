@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -78,5 +80,34 @@ func TestBackupRejectsExistingFile(t *testing.T) {
 	defer s.Close()
 	if err := s.Backup(filepath.Join(dir, "d.db")); err == nil {
 		t.Fatal("expected error when destination exists")
+	}
+}
+
+func TestOpenRefusesADatabaseWithAConflictingSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "foreign.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`CREATE TABLE repos (other TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "migration") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestFailedMigrationLeavesNothingApplied(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "foreign.db")
+	raw, _ := sql.Open("sqlite", path)
+	raw.Exec(`CREATE TABLE repos (other TEXT)`)
+	raw.Close()
+	Open(path)
+	raw, _ = sql.Open("sqlite", path)
+	defer raw.Close()
+	var n int
+	if err := raw.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("applied = %d, err = %v", n, err)
 	}
 }

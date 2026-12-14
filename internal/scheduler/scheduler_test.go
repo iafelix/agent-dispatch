@@ -330,3 +330,56 @@ func TestDoPassesPermissionRulesToTheEngine(t *testing.T) {
 		}
 	}
 }
+
+func TestDoMarksACancelledRun(t *testing.T) {
+	cmd, _ := fakeCopilot(t, "sleep 30")
+	f := newFixture(t, Config{Command: cmd, Workers: 1}, budget.Limits{})
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(300 * time.Millisecond); cancel() }()
+	job := f.job()
+	job.Timeout = time.Minute
+	out, err := f.s.Do(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != runs.StatusCancelled {
+		t.Fatalf("status = %s", out.Status)
+	}
+}
+
+func TestAnExplicitAllowlistReplacesTheDefault(t *testing.T) {
+	t.Setenv("ONLY_THIS", "visible")
+	t.Setenv("NOT_LISTED", "hidden")
+	envFile := filepath.Join(t.TempDir(), "env")
+	cmd, _ := fakeCopilot(t, `echo "[$ONLY_THIS][$NOT_LISTED][$HOME]" > `+envFile)
+	f := newFixture(t, Config{Command: cmd, Workers: 1, AllowEnv: []string{"ONLY_THIS", "PATH"}}, budget.Limits{})
+	if _, err := f.s.Do(context.Background(), f.job()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(envFile)
+	if strings.TrimSpace(string(got)) != "[visible][][]" {
+		t.Fatalf("env = %s", got)
+	}
+}
+
+func TestRecoverReportsDatabaseFailure(t *testing.T) {
+	cmd, _ := fakeCopilot(t, "")
+	f := newFixture(t, Config{Command: cmd, Workers: 1}, budget.Limits{})
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.Recover(); err == nil {
+		t.Fatal("expected an error from a closed database")
+	}
+}
+
+func TestDoReportsABudgetStoreFailure(t *testing.T) {
+	cmd, _ := fakeCopilot(t, "")
+	f := newFixture(t, Config{Command: cmd, Workers: 1}, budget.Limits{})
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Do(context.Background(), f.job()); err == nil {
+		t.Fatal("expected an error from a closed database")
+	}
+}

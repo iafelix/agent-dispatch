@@ -45,7 +45,7 @@ jobs:
       - name: Coverage gate
         if: steps.mod.outputs.present == 'true'
         env:
-          COVERAGE_MIN: "80"
+          COVERAGE_MIN: "90"
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
           echo "total coverage: ${total}% (minimum ${COVERAGE_MIN}%)"

@@ -244,3 +244,70 @@ func TestRunNamesTheRepositoryFromItsDirectoryWhenGivenDot(t *testing.T) {
 		t.Fatalf("repo id = %q, err = %v", id, err)
 	}
 }
+
+func TestRunFailsWhenTheCodeStageFails(t *testing.T) {
+	agent := fakeAgent(t, goodDesign)
+	// A second script wraps the first and fails the code stage only.
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "copilot")
+	script := "#!/bin/sh\ncase \"$2\" in *\"STAGE: code\"*) exit 3;; esac\nexec " + agent + " \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, wrapper, budget.Limits{}, []string{"true"})
+	var stages []string
+	rep, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "code run failed") {
+		t.Fatalf("err = %v", err)
+	}
+	if st, _ := e.deps.Pipe.State(rep.TaskID); st != pipeline.StateFailed {
+		t.Fatalf("state = %s", st)
+	}
+}
+
+func TestRunFailsWhenTheDesignRunFails(t *testing.T) {
+	dir := t.TempDir()
+	agent := filepath.Join(dir, "copilot")
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\nexit 2\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, agent, budget.Limits{}, []string{"true"})
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); err == nil || !strings.Contains(err.Error(), "design run failed") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestVerifyWithoutACommandFails(t *testing.T) {
+	ok, out := verify(context.Background(), nil, t.TempDir(), time.Second)
+	if ok || !strings.Contains(out, "no verification command") {
+		t.Fatalf("ok = %v, out = %q", ok, out)
+	}
+}
+
+func TestVerifyReportsAMissingCommand(t *testing.T) {
+	ok, out := verify(context.Background(), []string{"/nonexistent/tool"}, t.TempDir(), time.Second)
+	if ok || out == "" {
+		t.Fatalf("ok = %v, out = %q", ok, out)
+	}
+}
+
+func TestClipShortensLongText(t *testing.T) {
+	if got := clip("abcdef", 3); got != "abc…" {
+		t.Fatalf("clip = %q", got)
+	}
+	if got := clip("abc", 3); got != "abc" {
+		t.Fatalf("clip = %q", got)
+	}
+}
+
+func TestRunReportsAFailingGateStore(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); err == nil {
+		t.Fatal("expected an error from a closed database")
+	}
+}

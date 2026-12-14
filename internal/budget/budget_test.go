@@ -114,3 +114,24 @@ func TestRunCreditCap(t *testing.T) {
 		t.Fatalf("unset cap = %d", got)
 	}
 }
+
+func TestExceededErrorNamesTheLimitAndValues(t *testing.T) {
+	err := &ExceededError{Limit: "task tokens", Used: 120, Max: 100}
+	if got := err.Error(); got != "budget: task tokens limit reached (120 of 100)" {
+		t.Fatalf("message = %q", got)
+	}
+}
+
+func TestCheckReportsStoreFailure(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := New(runs.New(st.DB), Limits{MaxTokensPerTask: 1, MaxNanoAIUPerDay: 1})
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check("t", time.Now()); err == nil {
+		t.Fatal("expected an error from a closed database")
+	}
+}
