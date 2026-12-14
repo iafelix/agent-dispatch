@@ -46,6 +46,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /api/approvals", s.listApprovals)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
+	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/reject", s.reject)
+	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/request-changes", s.requestChanges)
+	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/edit", s.edit)
 	return s.guard(mux)
 }
 
@@ -146,32 +149,122 @@ func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
-	stage, ok := parseStage(r.PathValue("stage"))
-	version, err := strconv.Atoi(r.PathValue("version"))
-	if !ok || err != nil || version < 1 {
-		fail(w, http.StatusBadRequest, "invalid stage or version")
+	stage, version, ok := target(w, r)
+	if !ok {
 		return
 	}
 	// The body is not used, but an oversized one is refused before any state changes.
 	if _, err := io.Copy(io.Discard, r.Body); err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			fail(w, http.StatusRequestEntityTooLarge, "request body too large")
-			return
-		}
-		fail(w, http.StatusBadRequest, "unreadable request body")
+		bodyError(w, err)
 		return
 	}
-	switch err := s.pipe.Approve(r.PathValue("id"), stage, version, approverName); {
+	finish(w, s.pipe.Approve(r.PathValue("id"), stage, version, approverName), map[string]string{"status": "approved"})
+}
+
+func (s *Server) reject(w http.ResponseWriter, r *http.Request) {
+	stage, version, ok := target(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.Reason) == "" {
+		fail(w, http.StatusBadRequest, "a reason is required")
+		return
+	}
+	finish(w, s.pipe.Reject(r.PathValue("id"), stage, version, approverName, body.Reason), map[string]string{"status": "rejected"})
+}
+
+func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) {
+	stage, version, ok := target(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Comment string `json:"comment"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.Comment) == "" {
+		fail(w, http.StatusBadRequest, "a comment is required")
+		return
+	}
+	finish(w, s.pipe.RequestChanges(r.PathValue("id"), stage, version, approverName, body.Comment), map[string]string{"status": "changes requested"})
+}
+
+func (s *Server) edit(w http.ResponseWriter, r *http.Request) {
+	stage, version, ok := target(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Output json.RawMessage `json:"output"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if len(body.Output) == 0 {
+		fail(w, http.StatusBadRequest, "an output is required")
+		return
+	}
+	v, err := s.pipe.Edit(r.PathValue("id"), stage, version, approverName, string(body.Output))
+	finish(w, err, map[string]int{"version": v})
+}
+
+// target reads the stage and version from the path, answering 400 when they are invalid.
+func target(w http.ResponseWriter, r *http.Request) (pipeline.Stage, int, bool) {
+	stage, ok := parseStage(r.PathValue("stage"))
+	version, err := strconv.Atoi(r.PathValue("version"))
+	if !ok || err != nil || version < 1 {
+		fail(w, http.StatusBadRequest, "invalid stage or version")
+		return "", 0, false
+	}
+	return stage, version, true
+}
+
+// finish maps a pipeline result to a response. Business conflicts are 409.
+func finish(w http.ResponseWriter, err error, ok any) {
+	switch {
 	case err == nil:
-		reply(w, http.StatusOK, map[string]string{"status": "approved"})
+		reply(w, http.StatusOK, ok)
 	case errors.Is(err, pipeline.ErrStale):
 		fail(w, http.StatusConflict, "the version is stale; rerun the stage")
+	case errors.Is(err, pipeline.ErrResolved):
+		fail(w, http.StatusConflict, "the version was already rejected or sent back")
+	case errors.Is(err, pipeline.ErrRevisionCap):
+		fail(w, http.StatusConflict, "the revision cap is reached; edit the output by hand")
 	case errors.Is(err, pipeline.ErrConflict):
 		fail(w, http.StatusConflict, "the version is not the latest or does not exist")
+	case errors.Is(err, pipeline.ErrInvalidInput):
+		fail(w, http.StatusBadRequest, err.Error())
 	default:
 		serverError(w, err)
 	}
+}
+
+// decode reads a JSON body with no unknown fields. On failure it has written the response.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		bodyError(w, err)
+		return false
+	}
+	return true
+}
+
+func bodyError(w http.ResponseWriter, err error) {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		fail(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	fail(w, http.StatusBadRequest, "invalid request body")
 }
 
 func parseStage(s string) (pipeline.Stage, bool) {

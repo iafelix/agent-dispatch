@@ -260,3 +260,128 @@ func TestVersionRowsCarryApproval(t *testing.T) {
 		t.Fatalf("row = %+v", rows[0])
 	}
 }
+
+func TestRejectRecordsTheReasonAndBlocksTheTask(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v, _ := p.AddVersion(id, StageIntake, `{}`)
+	if err := p.Reject(id, StageIntake, v, "me", "out of scope"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := p.Versions(id)
+	if rows[0].RejectedBy != "me" || rows[0].Reason != "out of scope" || rows[0].RejectedAt == "" {
+		t.Fatalf("row = %+v", rows[0])
+	}
+	if st, _ := p.State(id); st != StateBlocked {
+		t.Fatalf("state = %s", st)
+	}
+	if pend, _ := p.Pending(); len(pend) != 0 {
+		t.Fatalf("a rejected version must leave the inbox: %+v", pend)
+	}
+	if err := p.Approve(id, StageIntake, v, "me"); !errors.Is(err, ErrResolved) {
+		t.Fatalf("approving a rejected version: %v", err)
+	}
+}
+
+func TestRejectOnlyTheLatestFreshVersion(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v1, _ := p.AddVersion(id, StageIntake, `{}`)
+	p.AddVersion(id, StageIntake, `{"x":1}`)
+	if err := p.Reject(id, StageIntake, v1, "me", "no"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := p.Reject(id, StageIntake, 99, "me", "no"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("unknown version: %v", err)
+	}
+}
+
+func TestRejectNeedsAReason(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v, _ := p.AddVersion(id, StageIntake, `{}`)
+	if err := p.Reject(id, StageIntake, v, "me", "  "); err == nil {
+		t.Fatal("expected error for an empty reason")
+	}
+}
+
+func TestRequestChangesStoresTheCommentAndLeavesTheInbox(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v, _ := p.AddVersion(id, StageDesign, `{}`)
+	if err := p.RequestChanges(id, StageDesign, v, "me", "split it in two"); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := p.Versions(id)
+	if rows[0].ChangesComment != "split it in two" || rows[0].ChangesBy != "me" {
+		t.Fatalf("row = %+v", rows[0])
+	}
+	if pend, _ := p.Pending(); len(pend) != 0 {
+		t.Fatalf("a version sent back must leave the inbox: %+v", pend)
+	}
+	if st, _ := p.State(id); st != StateNew {
+		t.Fatalf("requesting changes must not change the task state, got %s", st)
+	}
+	if err := p.Approve(id, StageDesign, v, "me"); !errors.Is(err, ErrResolved) {
+		t.Fatalf("approving a version sent back: %v", err)
+	}
+}
+
+func TestRequestChangesIsCappedAtThreeRevisions(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	for i := 0; i < MaxRevisions; i++ {
+		v, _ := p.AddVersion(id, StageDesign, `{}`)
+		if err := p.RequestChanges(id, StageDesign, v, "me", "again"); err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+	}
+	v, _ := p.AddVersion(id, StageDesign, `{}`)
+	if err := p.RequestChanges(id, StageDesign, v, "me", "again"); !errors.Is(err, ErrRevisionCap) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := p.Approve(id, StageDesign, v, "me"); err != nil {
+		t.Fatalf("the user can still approve or edit by hand: %v", err)
+	}
+}
+
+func TestEditCreatesANewVersionAttributedToTheEditor(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v1, _ := p.AddVersion(id, StageIntake, `{"a":1}`)
+	ap, _ := p.AddVersion(id, StageDesign, `{}`)
+	_ = ap
+	v2, err := p.Edit(id, StageIntake, v1, "me", `{"a":2}`)
+	if err != nil || v2 != v1+1 {
+		t.Fatalf("v2 = %d, err = %v", v2, err)
+	}
+	rows, _ := p.Versions(id)
+	var edited VersionRow
+	for _, r := range rows {
+		if r.Stage == StageIntake && r.Version == v2 {
+			edited = r
+		}
+	}
+	if edited.EditedBy != "me" || edited.Output != `{"a":2}` {
+		t.Fatalf("edited = %+v", edited)
+	}
+	for _, r := range rows {
+		if r.Stage == StageDesign && !r.Stale {
+			t.Fatal("editing must mark later stages stale")
+		}
+	}
+}
+
+func TestEditRejectsAnOldVersionAndBadJSON(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	v1, _ := p.AddVersion(id, StageIntake, `{}`)
+	p.AddVersion(id, StageIntake, `{"x":1}`)
+	if _, err := p.Edit(id, StageIntake, v1, "me", `{}`); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old version: %v", err)
+	}
+	v3, _ := p.AddVersion(id, StageIntake, `{}`)
+	if _, err := p.Edit(id, StageIntake, v3, "me", `nope`); err == nil {
+		t.Fatal("expected error for invalid JSON")
+	}
+}
