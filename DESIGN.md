@@ -116,6 +116,20 @@ A known class of bug: placeholder text such as `{id}` in agent output gets rende
 - Identity: before any commit, Go checks the repo's git identity against a per-repo allowed identity and refuses a mismatch, so a personal repo never gets a work identity.
 - Stage outputs from agents are untrusted data. They are validated against schemas and never executed or interpolated into commands.
 
+## Roles and theming
+
+Roles
+- A role is configuration: name, avatar, role prompt, model, stage, allowed tools and permissions. Go maps stages to roles, and nothing in the engine depends on a role name.
+- The default set is Norse: Odin (orchestrator, intake and planning), Mimir (architect), Thor (backend code), Loki (frontend code), Tyr (QA and review), Saga (documentation) and Heimdall (security). Fenrir (CEO) is not needed and is left out.
+- Heimdall is an optional gate that Go triggers from deterministic risk signals: auth, exec or shell, network, file permissions and dependency changes. It is never an agent-to-agent call.
+- Role prompts are plain text files embedded in the binary and overridable per repo. Prompts are written for this app, not copied from another tool.
+
+Theming
+- The UI uses design tokens as CSS variables (colors, radius, type, spacing) and a theme is one CSS file plus an avatar set. The default `norse` theme is an adapted version of an existing theme, rewritten against this UI's own markup.
+- Role avatars show on every stage and gate, for example "Mimir proposes design v3". Light and dark modes, and a high-contrast check in CI.
+- Assets are small, optimized and embedded in the binary. Before bundling, confirm each avatar and emblem is owned or licensed for publication, and record the source in `assets/README.md`. Generated images are used only if their terms allow it. Assets carry neutral file names.
+- Themes are never able to hide approval controls or change their meaning: a test checks that gates stay visible and contrast stays above the accessibility minimum.
+
 ## Stage output schemas
 
 Every stage output that Go consumes is JSON with a versioned schema: intake (goals, scope, tasks with size, order, dependencies and files), design (decisions, files touched, test plan), code (summary, files changed, test results) and review (severity, file, line, message). Go validates each one and retries once if malformed. Declared "files touched" are a hint only: overlap is re-checked from the real diff, and git conflicts are the final arbiter.
@@ -257,6 +271,8 @@ Documentation
 
 2.5. Decision point: one real task end to end through a stub UI, measured against the current manual workflow.
 3. Minimal UI over the HTTP and SSE API: task list, pending approvals inbox, stage view with diff, approve, request changes, edit, reject, live logs.
+3.5. Role configuration and the theme layer with the default theme and avatars.
+
 4. Intake and sizing.
 5. Task creation against ADO, GitHub and GitLab with preview and approval.
 6. Architect stage and file-overlap handling.
