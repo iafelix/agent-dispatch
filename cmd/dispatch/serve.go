@@ -15,11 +15,13 @@ import (
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/runs"
 	"github.com/iafelix/agent-dispatch/internal/webui"
+	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
 
 const (
 	defaultAddr        = "127.0.0.1:7878"
 	defaultTokenFile   = "data/api-token"
+	defaultWorktrees   = "data/worktrees"
 	readHeaderTimeout  = 5 * time.Second
 	writeTimeout       = 30 * time.Second
 	idleTimeout        = 60 * time.Second
@@ -32,6 +34,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDB, "database path")
 	addr := fs.String("addr", defaultAddr, "loopback address to listen on")
+	wtRoot := fs.String("worktrees", defaultWorktrees, "directory holding task worktrees")
 	tokenFile := fs.String("token-file", defaultTokenFile, "file holding the API token (created with mode 0600)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -72,6 +75,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	server := api.New(pipe, token)
 	server.UI = webui.FS()
+	server.Worktrees = worktree.New(*wtRoot)
 	srv := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,

@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/iafelix/agent-dispatch/internal/diff"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
+	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
 
 const (
@@ -41,10 +43,17 @@ var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1":
 // randRead is a variable so a test can force the failure of the system random source.
 var randRead = rand.Read
 
+// Differ returns the changes a task made in its worktree.
+type Differ interface {
+	Diff(ctx context.Context, path string) (worktree.DiffResult, error)
+}
+
 // Server serves the API over a pipeline.
 type Server struct {
 	pipe  *pipeline.Pipeline
 	token string
+	// Worktrees produces the code diff of a task. When nil, task diffs are not available.
+	Worktrees Differ
 	// UI is the built web UI. When nil, nothing is served outside /api.
 	UI fs.FS
 	// PollInterval is how often the event stream looks for new changes.
@@ -64,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/tasks", s.listTasks)
 	api.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	api.HandleFunc("GET /api/approvals", s.listApprovals)
+	api.HandleFunc("GET /api/tasks/{id}/diff", s.taskDiff)
 	api.HandleFunc("GET /api/events", s.events)
 	api.HandleFunc("GET /api/tasks/{id}/stages/{stage}/versions/{version}/diff", s.versionDiff)
 	api.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
@@ -170,6 +180,25 @@ func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
 		pending = []pipeline.VersionRow{}
 	}
 	reply(w, http.StatusOK, pending)
+}
+
+// taskDiff returns what a task changed in its worktree. The server uses the path it recorded itself
+// and never sends it to the client.
+func (s *Server) taskDiff(w http.ResponseWriter, r *http.Request) {
+	branch, path, err := s.pipe.Worktree(r.PathValue("id"))
+	if err != nil || s.Worktrees == nil {
+		if err == nil {
+			err = pipeline.ErrNotFound
+		}
+		finish(w, err, nil)
+		return
+	}
+	res, err := s.Worktrees.Diff(r.Context(), path)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"branch": branch, "files": res.Files, "patch": res.Patch, "truncated": res.Truncated})
 }
 
 // versionDiff compares a stage output with the previous version of the same stage, line by
@@ -307,7 +336,7 @@ func finish(w http.ResponseWriter, err error, ok any) {
 	case errors.Is(err, pipeline.ErrConflict):
 		fail(w, http.StatusConflict, "the version is not the latest or does not exist")
 	case errors.Is(err, pipeline.ErrNotFound):
-		fail(w, http.StatusNotFound, "version not found")
+		fail(w, http.StatusNotFound, "not found")
 	case errors.Is(err, diff.ErrTooLarge):
 		fail(w, http.StatusUnprocessableEntity, "the versions are too large to compare")
 	case errors.Is(err, pipeline.ErrInvalidInput):

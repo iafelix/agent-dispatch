@@ -151,6 +151,39 @@ func (m *Manager) Changed(ctx context.Context, path string) ([]string, error) {
 	return files, nil
 }
 
+// MaxPatchBytes is the most patch text Diff returns.
+const MaxPatchBytes = 1 << 20
+
+// DiffResult is the change a task made in its worktree, including files it created.
+type DiffResult struct {
+	Files     []string `json:"files"`
+	Patch     string   `json:"patch"`
+	Truncated bool     `json:"truncated"`
+}
+
+// Diff returns the uncommitted changes of a managed worktree against its starting commit.
+// New files are marked intent-to-add so they appear, which changes the index and never the files.
+// External diff programs and text conversion filters are switched off, because a worktree is
+// where untrusted agent output lives.
+func (m *Manager) Diff(ctx context.Context, path string) (DiffResult, error) {
+	files, err := m.Changed(ctx, path)
+	if err != nil {
+		return DiffResult{}, err
+	}
+	if _, err := run(ctx, path, "add", "--intent-to-add", "--all"); err != nil {
+		return DiffResult{}, err
+	}
+	patch, err := run(ctx, path, "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv")
+	if err != nil {
+		return DiffResult{}, err
+	}
+	res := DiffResult{Files: files, Patch: patch}
+	if len(patch) > MaxPatchBytes {
+		res.Patch, res.Truncated = patch[:MaxPatchBytes], true
+	}
+	return res, nil
+}
+
 func validRef(ctx context.Context, repo, ref string) error {
 	if !safeRef.MatchString(ref) || strings.Contains(ref, "..") {
 		return fmt.Errorf("worktree: unsafe ref %q", ref)

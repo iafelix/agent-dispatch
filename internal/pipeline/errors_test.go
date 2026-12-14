@@ -27,6 +27,8 @@ func TestEveryOperationReportsDatabaseFailure(t *testing.T) {
 		"ListTasks":       func() error { _, err := p.ListTasks(); return err },
 		"Versions":        func() error { _, err := p.Versions("t"); return err },
 		"Pending":         func() error { _, err := p.Pending(); return err },
+		"SetWorktree":     func() error { return p.SetWorktree("t", "b", "/p") },
+		"Worktree":        func() error { _, _, err := p.Worktree("t"); return err },
 		"GetVersion":      func() error { _, err := p.GetVersion("t", StageIntake, 1); return err },
 		"EventsSince":     func() error { _, err := p.EventsSince(0, 1); return err },
 		"LastEventID":     func() error { _, err := p.LastEventID(); return err },

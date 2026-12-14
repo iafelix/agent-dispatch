@@ -20,6 +20,7 @@ import (
 	"github.com/iafelix/agent-dispatch/internal/diff"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
+	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
 
 // Built at run time so the file holds no token-like literal for secret scanners.
@@ -494,6 +495,7 @@ func TestDatabaseFailureIsA500WithoutDetails(t *testing.T) {
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/api/tasks", ""},
 		{"GET", "/api/tasks/t1", ""},
+		{"GET", "/api/tasks/t1/diff", ""},
 		{"GET", "/api/approvals", ""},
 		{"GET", "/api/events", ""},
 		{"POST", "/api/tasks/t1/stages/intake/versions/1/approve", ""},
@@ -868,5 +870,79 @@ func TestNoUIMeansNothingIsServedOutsideTheAPI(t *testing.T) {
 	f := newFixture(t)
 	if rec := getUI(New(f.pipe, testToken).Handler(), "GET", "/", "127.0.0.1"); rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+type fakeDiffer struct {
+	result worktree.DiffResult
+	err    error
+	path   string
+}
+
+func (f *fakeDiffer) Diff(_ context.Context, path string) (worktree.DiffResult, error) {
+	f.path = path
+	return f.result, f.err
+}
+
+func codeDiffFixture(t *testing.T, d Differ) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	s := New(f.pipe, testToken)
+	s.Worktrees = d
+	f.h = s.Handler()
+	if err := f.pipe.SetWorktree(f.task, "task/abc", "/data/worktrees/abc"); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestTaskCodeDiff(t *testing.T) {
+	d := &fakeDiffer{result: worktree.DiffResult{Files: []string{"a.go"}, Patch: "diff --git a/a.go b/a.go\n", Truncated: true}}
+	f := codeDiffFixture(t, d)
+	rec := f.do(t, "GET", "/api/tasks/"+f.task+"/diff", "", nil)
+	var got struct {
+		Branch    string   `json:"branch"`
+		Files     []string `json:"files"`
+		Patch     string   `json:"patch"`
+		Truncated bool     `json:"truncated"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if got.Branch != "task/abc" || got.Files[0] != "a.go" || !got.Truncated || !strings.HasPrefix(got.Patch, "diff --git") {
+		t.Fatalf("got = %+v", got)
+	}
+	if d.path != "/data/worktrees/abc" {
+		t.Fatalf("the server must pass its own recorded path, got %q", d.path)
+	}
+	if strings.Contains(rec.Body.String(), "/data/worktrees") {
+		t.Fatal("the worktree path must not be sent to the client")
+	}
+}
+
+func TestTaskCodeDiffErrors(t *testing.T) {
+	f := codeDiffFixture(t, &fakeDiffer{})
+	if rec := f.do(t, "GET", "/api/tasks/ghost/diff", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown task: %d", rec.Code)
+	}
+	plain := newFixture(t)
+	s := New(plain.pipe, testToken)
+	s.Worktrees = &fakeDiffer{}
+	plain.h = s.Handler()
+	if rec := plain.do(t, "GET", "/api/tasks/"+plain.task+"/diff", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("task without a worktree: %d", rec.Code)
+	}
+	noDiffer := newFixture(t)
+	noDiffer.pipe.SetWorktree(noDiffer.task, "b", "/p")
+	if rec := noDiffer.do(t, "GET", "/api/tasks/"+noDiffer.task+"/diff", "", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("no diff support configured: %d", rec.Code)
+	}
+	failing := codeDiffFixture(t, &fakeDiffer{err: errors.New("git exploded: /secret/path")})
+	rec := failing.do(t, "GET", "/api/tasks/"+failing.task+"/diff", "", nil)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "secret") {
+		t.Errorf("a diff failure is a 500 without details: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(t, "POST", "/api/tasks/"+f.task+"/diff", "", nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("wrong method: %d", rec.Code)
 	}
 }
