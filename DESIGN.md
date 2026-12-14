@@ -30,18 +30,17 @@ A lean Go service with a React UI that runs AI agent tasks in parallel, tracks t
 
 ## Milestones
 
-1. Skeleton: store, `task-start`, `status` CLI.
+1. Store, `task-start` and `status` CLI.
 2. Engine runner and worktree lifecycle.
-3. Gates and tracker sync.
-4. Scheduler with limits and recovery.
-5. React board.
-
-## Open questions
-
-- Role-based agents or one agent per task. Current proposal: one agent per task plus the review pass.
+3. Minimal UI over a local HTTP and SSE API: task list, size and plan view with approve, request changes and edit, live logs, review result.
+4. Sizing and the plan approval flow.
+5. Gates, review pass and tracker sync.
+6. Scheduler limits, recovery and cost tracking.
+7. UI polish.
 
 ## Decisions
 
+- One agent per task, plus the separate review pass. A `large` task gets a planner pass first.
 - Review runs as a separate pass on a different model than the author. It receives only the diff, the acceptance criteria and the test results. The task cannot reach `merged` until review and CI are green, enforced in `internal/gates`.
 - The UI is the only control surface. Every step below is a task state, and each action is a button.
 - Sizing: on import the app scores the task from deterministic signals (story points, acceptance criteria, linked repos or PRs, past failures) and shows the reason. The user can override the size.
@@ -49,3 +48,7 @@ A lean Go service with a React UI that runs AI agent tasks in parallel, tracks t
 - Each plan revision is stored as a version with a diff, capped at three automatic revisions before the user must edit by hand.
 - Approval is pinned to a plan version. The coding agent only runs on an approved version.
 - Small tasks skip planning unless the user enables it. A normal task that hits its token cap or fails twice escalates to `large` and gets a plan before the retry.
+- Go is the only orchestrator. Agents never call or message each other: each takes a prompt and returns a structured result.
+- Handoffs are state transitions in SQLite. Go builds each prompt from stored data (card, approved plan version, diff, test summary, review findings) and starts the next run. Prompts stay small: the diff, a test summary and the first failing lines, never whole files or full logs.
+- Agent output that Go consumes, such as review findings, uses a fixed JSON format (severity, file, line, message). Go validates it and retries once if it is malformed.
+- The HTTP API binds to localhost only and requires a token. Logs stream over server-sent events. The UI is a client of that API.
