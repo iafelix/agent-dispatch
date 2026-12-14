@@ -38,8 +38,14 @@ A lean Go service with a React UI that runs AI agent tasks in parallel, tracks t
 
 ## Open questions
 
-- Role-based agents or one agent per task.
+- Role-based agents or one agent per task. Current proposal: one agent per task plus the review pass.
 
 ## Decisions
 
 - Review runs as a separate pass on a different model than the author. It receives only the diff, the acceptance criteria and the test results. The task cannot reach `merged` until review and CI are green, enforced in `internal/gates`.
+- The UI is the only control surface. Every step below is a task state, and each action is a button.
+- Sizing: on import the app scores the task from deterministic signals (story points, acceptance criteria, linked repos or PRs, past failures) and shows the reason. The user can override the size.
+- Planning: `large` tasks, or any task with "plan first" enabled, get a planner run. The plan is shown in an editor. The user can approve it, request changes with a comment, edit it directly, or reject it.
+- Each plan revision is stored as a version with a diff, capped at three automatic revisions before the user must edit by hand.
+- Approval is pinned to a plan version. The coding agent only runs on an approved version.
+- Small tasks skip planning unless the user enables it. A normal task that hits its token cap or fails twice escalates to `large` and gets a plan before the retry.
