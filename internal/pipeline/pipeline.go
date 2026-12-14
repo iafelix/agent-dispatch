@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // State is a task lifecycle state.
@@ -45,7 +46,13 @@ var (
 	ErrConflict          = errors.New("state or version changed concurrently")
 	ErrNotApproved       = errors.New("stage output is not approved")
 	ErrStale             = errors.New("stage output is stale")
+	ErrResolved          = errors.New("stage output was already rejected or sent back")
+	ErrRevisionCap       = errors.New("automatic revisions are capped; edit the output by hand")
+	ErrInvalidInput      = errors.New("invalid input")
 )
+
+// MaxRevisions is how many times changes can be requested on one stage before the user must edit by hand.
+const MaxRevisions = 3
 
 var forward = map[State][]State{
 	StateNew:         {StateSized},
@@ -148,23 +155,31 @@ func (p *Pipeline) Advance(taskID string, from, to State) error {
 // AddVersion stores a new version of a stage output and marks every later
 // stage's versions stale, because they were built on the old output.
 func (p *Pipeline) AddVersion(taskID string, stage Stage, output string) (int, error) {
-	idx := stageIndex(stage)
-	if idx < 0 {
-		return 0, fmt.Errorf("unknown stage %q", stage)
-	}
-	if !json.Valid([]byte(output)) {
-		return 0, errors.New("stage output must be valid JSON")
-	}
 	tx, err := p.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	v, err := addVersion(tx, taskID, stage, output, "")
+	if err != nil {
+		return 0, err
+	}
+	return v, tx.Commit()
+}
+
+func addVersion(tx *sql.Tx, taskID string, stage Stage, output, editedBy string) (int, error) {
+	idx := stageIndex(stage)
+	if idx < 0 {
+		return 0, fmt.Errorf("%w: unknown stage %q", ErrInvalidInput, stage)
+	}
+	if !json.Valid([]byte(output)) {
+		return 0, fmt.Errorf("%w: stage output must be valid JSON", ErrInvalidInput)
+	}
 	var v int
-	err = tx.QueryRow(
-		`INSERT INTO stage_versions(task_id, stage, version, output)
-		 VALUES (?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM stage_versions WHERE task_id = ? AND stage = ?), ?)
-		 RETURNING version`, taskID, stage, taskID, stage, output).Scan(&v)
+	err := tx.QueryRow(
+		`INSERT INTO stage_versions(task_id, stage, version, output, edited_by)
+		 VALUES (?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM stage_versions WHERE task_id = ? AND stage = ?), ?, NULLIF(?, ''))
+		 RETURNING version`, taskID, stage, taskID, stage, output, editedBy).Scan(&v)
 	if err != nil {
 		return 0, err
 	}
@@ -173,7 +188,7 @@ func (p *Pipeline) AddVersion(taskID string, stage Stage, output string) (int, e
 			return 0, err
 		}
 	}
-	return v, tx.Commit()
+	return v, nil
 }
 
 // Approve pins an approval to one version. It only succeeds on the latest,
@@ -184,23 +199,12 @@ func (p *Pipeline) Approve(taskID string, stage Stage, version int, approver str
 		return err
 	}
 	defer tx.Rollback()
-	var stale int
-	var latest int
-	err = tx.QueryRow(
-		`SELECT stale, (SELECT MAX(version) FROM stage_versions WHERE task_id = ? AND stage = ?)
-		 FROM stage_versions WHERE task_id = ? AND stage = ? AND version = ?`,
-		taskID, stage, taskID, stage, version).Scan(&stale, &latest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrConflict
-	}
+	cur, err := currentVersion(tx, taskID, stage, version)
 	if err != nil {
 		return err
 	}
-	if stale == 1 {
-		return ErrStale
-	}
-	if version != latest {
-		return ErrConflict
+	if cur.resolved {
+		return ErrResolved
 	}
 	if _, err := tx.Exec(
 		`UPDATE stage_versions SET approved_by = ?, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -266,6 +270,13 @@ type VersionRow struct {
 	ApprovedBy string `json:"approved_by,omitempty"`
 	ApprovedAt string `json:"approved_at,omitempty"`
 	CreatedAt  string `json:"created_at"`
+
+	RejectedBy     string `json:"rejected_by,omitempty"`
+	RejectedAt     string `json:"rejected_at,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	ChangesComment string `json:"changes_comment,omitempty"`
+	ChangesBy      string `json:"changes_by,omitempty"`
+	EditedBy       string `json:"edited_by,omitempty"`
 }
 
 // ListTasks returns every task, newest first.
@@ -286,7 +297,8 @@ func (p *Pipeline) ListTasks() ([]TaskRow, error) {
 	return out, rows.Err()
 }
 
-const versionColumns = `task_id, stage, version, output, stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at`
+const versionColumns = `task_id, stage, version, output, stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at,
+	COALESCE(rejected_by, ''), COALESCE(rejected_at, ''), COALESCE(reason, ''), COALESCE(changes_comment, ''), COALESCE(changes_by, ''), COALESCE(edited_by, '')`
 
 // Versions returns every stage version of a task in creation order.
 func (p *Pipeline) Versions(taskID string) ([]VersionRow, error) {
@@ -298,7 +310,7 @@ func (p *Pipeline) Versions(taskID string) ([]VersionRow, error) {
 func (p *Pipeline) Pending() ([]VersionRow, error) {
 	return p.queryVersions(
 		`SELECT ` + versionColumns + ` FROM stage_versions sv
-		 WHERE approved_at IS NULL AND stale = 0
+		 WHERE approved_at IS NULL AND rejected_at IS NULL AND changes_comment IS NULL AND stale = 0
 		   AND version = (SELECT MAX(version) FROM stage_versions WHERE task_id = sv.task_id AND stage = sv.stage)
 		 ORDER BY created_at, rowid`)
 }
@@ -313,11 +325,131 @@ func (p *Pipeline) queryVersions(query string, args ...any) ([]VersionRow, error
 	for rows.Next() {
 		var v VersionRow
 		var stale int
-		if err := rows.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt,
+			&v.RejectedBy, &v.RejectedAt, &v.Reason, &v.ChangesComment, &v.ChangesBy, &v.EditedBy); err != nil {
 			return nil, err
 		}
 		v.Stale = stale == 1
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+type versionState struct{ resolved bool }
+
+// currentVersion checks that version is the latest, fresh one and says whether it was already
+// rejected or sent back. It returns ErrConflict, ErrStale or nil.
+func currentVersion(tx *sql.Tx, taskID string, stage Stage, version int) (versionState, error) {
+	var stale, rejected, sentBack, latest int
+	err := tx.QueryRow(
+		`SELECT stale, rejected_at IS NOT NULL, changes_comment IS NOT NULL,
+		        (SELECT MAX(version) FROM stage_versions WHERE task_id = ? AND stage = ?)
+		 FROM stage_versions WHERE task_id = ? AND stage = ? AND version = ?`,
+		taskID, stage, taskID, stage, version).Scan(&stale, &rejected, &sentBack, &latest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return versionState{}, ErrConflict
+	}
+	if err != nil {
+		return versionState{}, err
+	}
+	if stale == 1 {
+		return versionState{}, ErrStale
+	}
+	if version != latest {
+		return versionState{}, ErrConflict
+	}
+	return versionState{resolved: rejected == 1 || sentBack == 1}, nil
+}
+
+// Reject records a reason against the latest fresh version and blocks the task.
+func (p *Pipeline) Reject(taskID string, stage Stage, version int, rejecter, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("%w: a rejection needs a reason", ErrInvalidInput)
+	}
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cur, err := currentVersion(tx, taskID, stage, version)
+	if err != nil {
+		return err
+	}
+	if cur.resolved {
+		return ErrResolved
+	}
+	if _, err := tx.Exec(
+		`UPDATE stage_versions SET rejected_by = ?, rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), reason = ?
+		 WHERE task_id = ? AND stage = ? AND version = ?`, rejecter, reason, taskID, stage, version); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET state = ? WHERE id = ? AND state NOT IN (?, ?)`,
+		StateBlocked, taskID, StateMerged, StateCleaned); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RequestChanges sends a version back with a comment. After MaxRevisions rounds on
+// one stage it refuses, and the user must edit by hand.
+func (p *Pipeline) RequestChanges(taskID string, stage Stage, version int, requester, comment string) error {
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return fmt.Errorf("%w: requesting changes needs a comment", ErrInvalidInput)
+	}
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cur, err := currentVersion(tx, taskID, stage, version)
+	if err != nil {
+		return err
+	}
+	if cur.resolved {
+		return ErrResolved
+	}
+	var rounds int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM stage_versions WHERE task_id = ? AND stage = ? AND changes_comment IS NOT NULL`,
+		taskID, stage).Scan(&rounds); err != nil {
+		return err
+	}
+	if rounds >= MaxRevisions {
+		return ErrRevisionCap
+	}
+	if _, err := tx.Exec(
+		`UPDATE stage_versions SET changes_comment = ?, changes_by = ? WHERE task_id = ? AND stage = ? AND version = ?`,
+		comment, requester, taskID, stage, version); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Edit replaces the latest fresh version with the user's own output as a new version,
+// so the diff against the previous one is kept. It marks later stages stale.
+func (p *Pipeline) Edit(taskID string, stage Stage, version int, editor, output string) (int, error) {
+	tx, err := p.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var rejected int
+	if _, err := currentVersion(tx, taskID, stage, version); err != nil {
+		return 0, err
+	}
+	if err := tx.QueryRow(
+		`SELECT rejected_at IS NOT NULL FROM stage_versions WHERE task_id = ? AND stage = ? AND version = ?`,
+		taskID, stage, version).Scan(&rejected); err != nil {
+		return 0, err
+	}
+	if rejected == 1 {
+		return 0, ErrResolved
+	}
+	v, err := addVersion(tx, taskID, stage, output, editor)
+	if err != nil {
+		return 0, err
+	}
+	return v, tx.Commit()
 }

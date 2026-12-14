@@ -272,3 +272,86 @@ func TestValidateLoopbackAddr(t *testing.T) {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+func (f *fixture) action(t *testing.T, stage string, version int, action, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return f.do(t, "POST", "/api/tasks/"+f.task+"/stages/"+stage+"/versions/"+itoa(version)+"/"+action, body, nil)
+}
+
+func TestRejectEndpoint(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	if rec := f.action(t, "intake", v, "reject", `{"reason":"  "}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty reason: %d", rec.Code)
+	}
+	if rec := f.action(t, "intake", v, "reject", `not json`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad body: %d", rec.Code)
+	}
+	if rec := f.action(t, "intake", v, "reject", `{"reason":"out of scope","extra":1}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field: %d", rec.Code)
+	}
+	if rec := f.action(t, "intake", v, "reject", `{"reason":"out of scope"}`); rec.Code != http.StatusOK {
+		t.Fatalf("reject: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.action(t, "intake", v, "approve", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("approve after reject: %d", rec.Code)
+	}
+	if rec := f.action(t, "intake", v, "reject", `{"reason":"again"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("second reject: %d", rec.Code)
+	}
+	if st, _ := f.pipe.State(f.task); st != pipeline.StateBlocked {
+		t.Fatalf("state = %s", st)
+	}
+}
+
+func TestRequestChangesEndpointAndTheRevisionCap(t *testing.T) {
+	f := newFixture(t)
+	for i := 0; i < pipeline.MaxRevisions; i++ {
+		v, _ := f.pipe.AddVersion(f.task, pipeline.StageDesign, `{}`)
+		if rec := f.action(t, "design", v, "request-changes", `{"comment":"again"}`); rec.Code != http.StatusOK {
+			t.Fatalf("round %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageDesign, `{}`)
+	rec := f.action(t, "design", v, "request-changes", `{"comment":"again"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "by hand") {
+		t.Fatalf("over the cap: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.action(t, "design", v, "request-changes", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing comment: %d", rec.Code)
+	}
+}
+
+func TestEditEndpointCreatesANewVersion(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"a":1}`)
+	rec := f.action(t, "intake", v, "edit", `{"output":{"a":2}}`)
+	var got struct {
+		Version int `json:"version"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Version != v+1 {
+		t.Fatalf("edit: %d %s", rec.Code, rec.Body)
+	}
+	rows, _ := f.pipe.Versions(f.task)
+	if rows[1].Output != `{"a":2}` || rows[1].EditedBy == "" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if rec := f.action(t, "intake", v, "edit", `{"output":{"a":3}}`); rec.Code != http.StatusConflict {
+		t.Fatalf("editing an old version: %d", rec.Code)
+	}
+	if rec := f.action(t, "intake", got.Version, "edit", `{"output":"not an object"}`); rec.Code != http.StatusOK {
+		t.Fatalf("any JSON value is allowed: %d", rec.Code)
+	}
+	if rec := f.action(t, "intake", got.Version+1, "edit", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("missing output: %d", rec.Code)
+	}
+}
+
+func TestActionBodiesAreCapped(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	big := `{"reason":"` + strings.Repeat("x", maxBodyBytes) + `"}`
+	if rec := f.action(t, "intake", v, "reject", big); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
