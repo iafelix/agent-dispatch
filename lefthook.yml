@@ -25,7 +25,7 @@ pre-push:
     # CI: Go checks / Test with race detector and coverage, Coverage gate
     - name: go-test-coverage
       env:
-        COVERAGE_MIN: "90"
+        COVERAGE_MIN: "100"
       run: |
         go test -race -covermode=atomic -coverprofile=coverage.out ./... || exit 1
         total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')

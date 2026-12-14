@@ -1,7 +1,11 @@
 // Package outbox records external writes so they are idempotent and recoverable.
 package outbox
 
-import "database/sql"
+import (
+	"database/sql"
+
+	"github.com/iafelix/agent-dispatch/internal/store"
+)
 
 // Item is a pending external write.
 type Item struct {
@@ -31,21 +35,11 @@ func (o *Outbox) Enqueue(tx *sql.Tx, key, kind, payload string) (bool, error) {
 
 // Pending lists writes not yet confirmed, oldest first.
 func (o *Outbox) Pending() ([]Item, error) {
-	rows, err := o.db.Query(
-		`SELECT idempotency_key, kind, payload FROM outbox WHERE status = 'pending' ORDER BY created_at, rowid`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Item
-	for rows.Next() {
+	return store.Collect(o.db, func(r *sql.Rows) (Item, error) {
 		var it Item
-		if err := rows.Scan(&it.Key, &it.Kind, &it.Payload); err != nil {
-			return nil, err
-		}
-		items = append(items, it)
-	}
-	return items, rows.Err()
+		err := r.Scan(&it.Key, &it.Kind, &it.Payload)
+		return it, err
+	}, `SELECT idempotency_key, kind, payload FROM outbox WHERE status = 'pending' ORDER BY created_at, rowid`)
 }
 
 // MarkDone confirms that the external write happened or was adopted.

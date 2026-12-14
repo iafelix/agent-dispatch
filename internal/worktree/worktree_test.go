@@ -228,3 +228,46 @@ func TestCreateFailsForAnUnknownBase(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestCreateReportsAnUnusableRoot(t *testing.T) {
+	_, repo := newRepo(t)
+	file := filepath.Join(t.TempDir(), "afile")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(filepath.Join(file, "worktrees"))
+	if _, err := m.Create(context.Background(), repo, "t1", "feat/x", "main"); err == nil {
+		t.Fatal("expected error when the root cannot be created")
+	}
+}
+
+func TestRemoveRejectsAnUnsafeTaskID(t *testing.T) {
+	m, repo := newRepo(t)
+	if err := m.Remove(context.Background(), repo, "../escape", "feat/x", KindTask); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestListReportsAnUnreadableRoot(t *testing.T) {
+	_, repo := newRepo(t)
+	file := filepath.Join(t.TempDir(), "afile")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(filepath.Join(file, "worktrees"))
+	if _, err := m.List(context.Background(), repo); err == nil {
+		t.Fatal("expected error when the root is below a regular file")
+	}
+}
+
+func TestChangedReportsAManagedDirectoryThatIsNotAWorktree(t *testing.T) {
+	m, _ := newRepo(t)
+	dir := filepath.Join(m.Root, "t1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(m.Root))
+	if _, err := m.Changed(context.Background(), dir); err == nil {
+		t.Fatal("expected error")
+	}
+}

@@ -383,3 +383,16 @@ func TestDoReportsABudgetStoreFailure(t *testing.T) {
 		t.Fatal("expected an error from a closed database")
 	}
 }
+
+func TestDoFailsTheRunWhenNoTemporaryDirectoryCanBeMade(t *testing.T) {
+	cmd, _ := fakeCopilot(t, "")
+	f := newFixture(t, Config{Command: cmd, Workers: 1}, budget.Limits{})
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "does-not-exist"))
+	if _, err := f.s.Do(context.Background(), f.job()); err == nil {
+		t.Fatal("expected error")
+	}
+	var status string
+	if err := f.db.QueryRow(`SELECT status FROM runs`).Scan(&status); err != nil || status != "failed" {
+		t.Fatalf("status = %q, err = %v", status, err)
+	}
+}

@@ -3,7 +3,10 @@ package api
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +24,7 @@ import (
 var testToken = strings.Repeat("t0k3", 8)
 
 type fixture struct {
+	db   *sql.DB
 	h    http.Handler
 	pipe *pipeline.Pipeline
 	task string
@@ -41,7 +45,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{h: New(p, testToken).Handler(), pipe: p, task: task}
+	return &fixture{db: st.DB, h: New(p, testToken).Handler(), pipe: p, task: task}
 }
 
 func (f *fixture) do(t *testing.T, method, path, body string, mod func(*http.Request)) *httptest.ResponseRecorder {
@@ -568,5 +572,101 @@ func TestLoadOrCreateTokenReportsFileSystemErrors(t *testing.T) {
 	}
 	if _, err := LoadOrCreateToken(sub); err == nil {
 		t.Error("a directory is not a token file")
+	}
+}
+
+func TestGetTaskReportsAFailureReadingVersions(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.db.Exec(`ALTER TABLE stage_versions RENAME TO stage_versions_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(t, "GET", "/api/tasks/"+f.task, "", nil); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestFinishMapsInvalidInputToBadRequest(t *testing.T) {
+	rec := httptest.NewRecorder()
+	finish(rec, fmt.Errorf("%w: a detail", pipeline.ErrInvalidInput), nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "a detail") {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLoadOrCreateTokenReportsARandomSourceFailure(t *testing.T) {
+	old := randRead
+	randRead = func([]byte) (int, error) { return 0, errors.New("no entropy") }
+	t.Cleanup(func() { randRead = old })
+	path := filepath.Join(t.TempDir(), "token")
+	if _, err := LoadOrCreateToken(path); err == nil {
+		t.Fatal("expected error")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("no token file may be left behind")
+	}
+}
+
+// bareWriter is a ResponseWriter that cannot flush, like a proxy that buffers responses.
+type bareWriter struct{ header http.Header }
+
+func (b *bareWriter) Header() http.Header         { return b.header }
+func (b *bareWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (b *bareWriter) WriteHeader(int)             {}
+
+func TestEventsNeedAWriterThatCanFlush(t *testing.T) {
+	f := newFixture(t)
+	s := New(f.pipe, testToken)
+	req := httptest.NewRequest("GET", "/api/events", nil)
+	w := &bareWriter{header: http.Header{}}
+	s.events(w, req)
+}
+
+// breakingWriter accepts the headers and then fails every write, like a client that went away.
+type breakingWriter struct {
+	header http.Header
+	writes int
+}
+
+func (b *breakingWriter) Header() http.Header { return b.header }
+func (b *breakingWriter) WriteHeader(int)     {}
+func (b *breakingWriter) Flush()              {}
+func (b *breakingWriter) Write(p []byte) (int, error) {
+	b.writes++
+	if b.writes > 1 {
+		return 0, errors.New("broken pipe")
+	}
+	return len(p), nil
+}
+
+func TestEventsStopWhenTheClientStopsReading(t *testing.T) {
+	f := newFixture(t)
+	s := fastServer(f)
+	w := &breakingWriter{header: http.Header{}}
+	req := httptest.NewRequest("GET", "/api/events", nil).WithContext(context.Background())
+	req.Header.Set("Last-Event-ID", "0")
+	done := make(chan struct{})
+	go func() { s.events(w, req); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream kept running after a failed write")
+	}
+}
+
+func TestEventsStopWhenTheDatabaseFails(t *testing.T) {
+	f := newFixture(t)
+	s := fastServer(f)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/events", nil)
+	if _, err := f.db.Exec(`ALTER TABLE events RENAME TO events_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Last-Event-ID", "0")
+	done := make(chan struct{})
+	go func() { s.events(w, req); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream kept running after a database failure")
 	}
 }

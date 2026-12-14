@@ -22,10 +22,13 @@ const (
 	dataDirMode = 0o700
 )
 
+// exit is a variable so a test can run main without ending the test process.
+var exit = os.Exit
+
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		exit(1)
 	}
 }
 

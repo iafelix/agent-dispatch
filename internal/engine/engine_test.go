@@ -209,3 +209,15 @@ func TestRunRejectsNegativeLimits(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestRunReportsAProcessThatHoldsItsOutputOpenAfterExit(t *testing.T) {
+	// The script exits at once but leaves a child holding stdout, so Wait gives up
+	// after its grace period with an error that is not an exit status.
+	res, err := Run(context.Background(), Spec{Command: fake(t, `sleep 6 &`), Timeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != -1 {
+		t.Fatalf("exit code = %d, want -1", res.ExitCode)
+	}
+}

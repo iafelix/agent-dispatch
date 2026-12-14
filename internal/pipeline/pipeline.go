@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/iafelix/agent-dispatch/internal/store"
 )
 
 // State is a task lifecycle state.
@@ -204,7 +206,7 @@ func (p *Pipeline) Approve(taskID string, stage Stage, version int, approver str
 	if err != nil {
 		return err
 	}
-	if cur.resolved {
+	if cur.resolved() {
 		return ErrResolved
 	}
 	if _, err := tx.Exec(
@@ -217,21 +219,23 @@ func (p *Pipeline) Approve(taskID string, stage Stage, version int, approver str
 
 // CountByState returns the number of tasks in each state.
 func (p *Pipeline) CountByState() (map[State]int, error) {
-	rows, err := p.db.Query(`SELECT state, COUNT(*) FROM tasks GROUP BY state`)
+	type pair struct {
+		state State
+		n     int
+	}
+	pairs, err := store.Collect(p.db, func(r *sql.Rows) (pair, error) {
+		var c pair
+		err := r.Scan(&c.state, &c.n)
+		return c, err
+	}, `SELECT state, COUNT(*) FROM tasks GROUP BY state`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[State]int{}
-	for rows.Next() {
-		var s State
-		var n int
-		if err := rows.Scan(&s, &n); err != nil {
-			return nil, err
-		}
-		out[s] = n
+	for _, c := range pairs {
+		out[c.state] = c.n
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // MarkInterrupted flags tasks left running by a previous process.
@@ -282,20 +286,11 @@ type VersionRow struct {
 
 // ListTasks returns every task, newest first.
 func (p *Pipeline) ListTasks() ([]TaskRow, error) {
-	rows, err := p.db.Query(`SELECT id, repo_id, title, state, created_at FROM tasks ORDER BY created_at DESC, rowid DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []TaskRow
-	for rows.Next() {
+	return store.Collect(p.db, func(r *sql.Rows) (TaskRow, error) {
 		var t TaskRow
-		if err := rows.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		err := r.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt)
+		return t, err
+	}, `SELECT id, repo_id, title, state, created_at FROM tasks ORDER BY created_at DESC, rowid DESC`)
 }
 
 const versionColumns = `task_id, stage, version, output, stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at,
@@ -317,26 +312,19 @@ func (p *Pipeline) Pending() ([]VersionRow, error) {
 }
 
 func (p *Pipeline) queryVersions(query string, args ...any) ([]VersionRow, error) {
-	rows, err := p.db.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []VersionRow
-	for rows.Next() {
+	return store.Collect(p.db, func(r *sql.Rows) (VersionRow, error) {
 		var v VersionRow
 		var stale int
-		if err := rows.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt,
-			&v.RejectedBy, &v.RejectedAt, &v.Reason, &v.ChangesComment, &v.ChangesBy, &v.EditedBy); err != nil {
-			return nil, err
-		}
+		err := r.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt,
+			&v.RejectedBy, &v.RejectedAt, &v.Reason, &v.ChangesComment, &v.ChangesBy, &v.EditedBy)
 		v.Stale = stale == 1
-		out = append(out, v)
-	}
-	return out, rows.Err()
+		return v, err
+	}, query, args...)
 }
 
-type versionState struct{ resolved bool }
+type versionState struct{ rejected, sentBack bool }
+
+func (v versionState) resolved() bool { return v.rejected || v.sentBack }
 
 // currentVersion checks that version is the latest, fresh one and says whether it was already
 // rejected or sent back. It returns ErrConflict, ErrStale or nil.
@@ -359,7 +347,7 @@ func currentVersion(tx *sql.Tx, taskID string, stage Stage, version int) (versio
 	if version != latest {
 		return versionState{}, ErrConflict
 	}
-	return versionState{resolved: rejected == 1 || sentBack == 1}, nil
+	return versionState{rejected: rejected == 1, sentBack: sentBack == 1}, nil
 }
 
 // Reject records a reason against the latest fresh version and blocks the task.
@@ -377,7 +365,7 @@ func (p *Pipeline) Reject(taskID string, stage Stage, version int, rejecter, rea
 	if err != nil {
 		return err
 	}
-	if cur.resolved {
+	if cur.resolved() {
 		return ErrResolved
 	}
 	if _, err := tx.Exec(
@@ -408,22 +396,21 @@ func (p *Pipeline) RequestChanges(taskID string, stage Stage, version int, reque
 	if err != nil {
 		return err
 	}
-	if cur.resolved {
+	if cur.resolved() {
 		return ErrResolved
 	}
-	var rounds int
-	if err := tx.QueryRow(
-		`SELECT COUNT(*) FROM stage_versions WHERE task_id = ? AND stage = ? AND changes_comment IS NOT NULL`,
-		taskID, stage).Scan(&rounds); err != nil {
+	// The cap is checked in the same statement that records the comment, so two
+	// requests cannot both slip under it.
+	res, err := tx.Exec(
+		`UPDATE stage_versions SET changes_comment = ?, changes_by = ?
+		 WHERE task_id = ? AND stage = ? AND version = ?
+		   AND (SELECT COUNT(*) FROM stage_versions WHERE task_id = ? AND stage = ? AND changes_comment IS NOT NULL) < ?`,
+		comment, requester, taskID, stage, version, taskID, stage, MaxRevisions)
+	if err != nil {
 		return err
 	}
-	if rounds >= MaxRevisions {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrRevisionCap
-	}
-	if _, err := tx.Exec(
-		`UPDATE stage_versions SET changes_comment = ?, changes_by = ? WHERE task_id = ? AND stage = ? AND version = ?`,
-		comment, requester, taskID, stage, version); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -436,16 +423,11 @@ func (p *Pipeline) Edit(taskID string, stage Stage, version int, editor, output 
 		return 0, err
 	}
 	defer tx.Rollback()
-	var rejected int
-	if _, err := currentVersion(tx, taskID, stage, version); err != nil {
+	cur, err := currentVersion(tx, taskID, stage, version)
+	if err != nil {
 		return 0, err
 	}
-	if err := tx.QueryRow(
-		`SELECT rejected_at IS NOT NULL FROM stage_versions WHERE task_id = ? AND stage = ? AND version = ?`,
-		taskID, stage, version).Scan(&rejected); err != nil {
-		return 0, err
-	}
-	if rejected == 1 {
+	if cur.rejected {
 		return 0, ErrResolved
 	}
 	v, err := addVersion(tx, taskID, stage, output, editor)
@@ -468,20 +450,11 @@ const eventTimeLayout = "2006-01-02T15:04:05.000Z"
 
 // EventsSince returns up to limit events with an id greater than afterID, oldest first.
 func (p *Pipeline) EventsSince(afterID int64, limit int) ([]Event, error) {
-	rows, err := p.db.Query(`SELECT id, kind, task_id, ref, at FROM events WHERE id > ? ORDER BY id LIMIT ?`, afterID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Event
-	for rows.Next() {
+	return store.Collect(p.db, func(r *sql.Rows) (Event, error) {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.Kind, &e.TaskID, &e.Ref, &e.At); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		err := r.Scan(&e.ID, &e.Kind, &e.TaskID, &e.Ref, &e.At)
+		return e, err
+	}, `SELECT id, kind, task_id, ref, at FROM events WHERE id > ? ORDER BY id LIMIT ?`, afterID, limit)
 }
 
 // LastEventID is the id of the newest event, or 0 when there are none.

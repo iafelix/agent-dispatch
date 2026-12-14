@@ -155,3 +155,13 @@ func TestParseCopilotAnswerWithoutMessages(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestParsersReportAStreamLineThatIsTooLong(t *testing.T) {
+	huge := strings.Repeat("x", 9<<20)
+	if _, err := ParseCopilotResult(huge); err == nil {
+		t.Error("ParseCopilotResult must report an over-long line")
+	}
+	if _, err := ParseCopilotAnswer(huge); err == nil {
+		t.Error("ParseCopilotAnswer must report an over-long line")
+	}
+}

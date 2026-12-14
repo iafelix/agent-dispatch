@@ -77,20 +77,23 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(out, "listening on http://%s\ntoken file: %s (send it as a bearer token)\n", ln.Addr(), filepath.Clean(*tokenFile))
 
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
+	// Shutdown runs when the context ends; Serve then returns ErrServerClosed and the
+	// result of the shutdown is the result of the command.
+	stopWatching := make(chan struct{})
+	defer close(stopWatching)
+	shutdownResult := make(chan error, 1)
+	go func() {
+		select {
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGraceDelay)
+			defer cancel()
+			shutdownResult <- srv.Shutdown(shutdownCtx)
+		case <-stopWatching:
+		}
+	}()
+	err = srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		err = <-shutdownResult
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGraceDelay)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return err
-	}
-	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return err
 }
