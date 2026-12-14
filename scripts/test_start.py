@@ -1,37 +1,37 @@
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FAKE_TOOL = """#!{python}
-import json
-import os
-from pathlib import Path
-import sys
-
-tool = Path(sys.argv[0]).name
-args = sys.argv[1:]
-with open(os.environ["COMMAND_LOG"], "a") as log:
-    log.write(json.dumps([tool, args, os.getcwd()]) + "\\n")
-if " ".join([tool, *args]).startswith(os.environ.get("FAIL_COMMAND", "never")):
-    sys.exit(23)
-if tool == "git":
-    if args[0] == "status":
-        print(os.environ.get("GIT_DIRTY", ""), end="")
-    elif args[0] == "tag":
-        print(os.environ.get("GIT_TAGS", ""), end="")
-    elif args[0] == "rev-parse":
-        print("abcdef123456")
-if tool == "go" and args[0] == "build":
-    target = Path(args[args.index("-o") + 1])
-    target.write_text(Path(__file__).read_text())
-    target.chmod(0o755)
+FAKE_TOOL = r"""#!/bin/sh
+set -eu
+tool=${0##*/}
+printf '%s\0' "$tool" "$PWD" "$#" "$@" >> "$COMMAND_LOG"
+case "$tool $*" in
+  "${FAIL_COMMAND:-never}"*) exit 23 ;;
+esac
+if [ "$tool" = git ]; then
+  case "$1" in
+    status) printf '%s' "${GIT_DIRTY:-}" ;;
+    tag) printf '%s' "${GIT_TAGS:-}" ;;
+    rev-parse) printf '%s\n' abcdef123456 ;;
+  esac
+fi
+if [ "$tool" = go ] && [ "$1" = build ]; then
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then
+      shift
+      cp "$0" "$1"
+      chmod 755 "$1"
+      break
+    fi
+    shift
+  done
+fi
 """
 
 
@@ -48,9 +48,9 @@ class StartTests(unittest.TestCase):
         self.tools.mkdir()
         for tool in ("git", "go", "npm", "golangci-lint", "shellcheck", "python3"):
             path = self.tools / tool
-            path.write_text(FAKE_TOOL.format(python=sys.executable))
+            path.write_text(FAKE_TOOL)
             path.chmod(0o755)
-        self.log = Path(self.temp.name) / "commands.jsonl"
+        self.log = Path(self.temp.name) / "commands.log"
         self.env = {
             **os.environ,
             "PATH": f"{self.tools}:/usr/bin:/bin",
@@ -71,7 +71,15 @@ class StartTests(unittest.TestCase):
         )
 
     def commands(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        fields = self.log.read_text().split("\0")[:-1]
+        commands = []
+        index = 0
+        while index < len(fields):
+            tool, cwd, count = fields[index:index + 3]
+            end = index + 3 + int(count)
+            commands.append([tool, fields[index + 3:end], cwd])
+            index = end
+        return commands
 
     def test_checks_builds_and_executes_from_checkout_with_arguments(self):
         result = self.run_start("--addr", "127.0.0.1:7898", "--db", "data/my tasks.db")
