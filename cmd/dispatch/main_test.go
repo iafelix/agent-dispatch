@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -244,5 +245,92 @@ func TestServeRefusesANonLoopbackAddress(t *testing.T) {
 	err := serve(context.Background(), []string{"--db", filepath.Join(t.TempDir(), "d.db"), "--addr", "0.0.0.0:0", "--token-file", filepath.Join(t.TempDir(), "t")}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "loopback") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDefaultDatabaseDirectoryFailureIsReported(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("data", []byte("a file where the directory should be"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"status"}, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected error when data is a file")
+	}
+}
+
+func TestTryStopsWhenTheTerminalCloses(t *testing.T) {
+	repo := newGitRepo(t)
+	dir := t.TempDir()
+	in = strings.NewReader("")
+	t.Cleanup(func() { in = os.Stdin })
+	err := run([]string{
+		"try", "--db", filepath.Join(dir, "d.db"), "--repo", repo, "--title", "x",
+		"--copilot", fakeAgentScript(t), "--worktrees", filepath.Join(dir, "wt"), "--verify", "true",
+	}, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("expected an error when no answer can be read")
+	}
+}
+
+func TestTryReportsAFailedVerification(t *testing.T) {
+	repo := newGitRepo(t)
+	dir := t.TempDir()
+	var out bytes.Buffer
+	err := run([]string{
+		"try", "--db", filepath.Join(dir, "d.db"), "--repo", repo, "--title", "x",
+		"--copilot", fakeAgentScript(t), "--worktrees", filepath.Join(dir, "wt"),
+		"--verify", "false", "--auto-approve",
+	}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "verification: FAILED") {
+		t.Fatalf("output = %s", out.String())
+	}
+}
+
+func TestServeReportsStartupFailures(t *testing.T) {
+	dir := t.TempDir()
+	loose := filepath.Join(dir, "loose")
+	if err := os.WriteFile(loose, []byte(strings.Repeat("a", 40)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := func(extra ...string) []string {
+		return append([]string{"--db", filepath.Join(dir, "d.db"), "--addr", "127.0.0.1:0"}, extra...)
+	}
+	if err := serve(context.Background(), args("--token-file", loose), &bytes.Buffer{}); err == nil {
+		t.Error("a world-readable token file must stop the server")
+	}
+	if err := serve(context.Background(), []string{"--db", dir, "--addr", "127.0.0.1:0", "--token-file", filepath.Join(dir, "t2")}, &bytes.Buffer{}); err == nil {
+		t.Error("an unusable database path must stop the server")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if err := serve(context.Background(), []string{"--db", filepath.Join(dir, "d2.db"), "--addr", ln.Addr().String(), "--token-file", filepath.Join(dir, "t3")}, &bytes.Buffer{}); err == nil {
+		t.Error("an address already in use must stop the server")
+	}
+	if err := serve(context.Background(), []string{"--bogus"}, &bytes.Buffer{}); err == nil {
+		t.Error("an unknown flag must be reported")
+	}
+}
+
+func TestServeCreatesTheDefaultTokenDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, []string{"--addr", "127.0.0.1:0"}, out) }()
+	for i := 0; i < 100 && !strings.Contains(out.String(), "listening on"); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join("data", "api-token")); err != nil {
+		t.Fatal(err)
 	}
 }

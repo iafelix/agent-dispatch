@@ -242,7 +242,7 @@ Tests
 - The race detector runs in CI. Tests that touch the data directory set an isolated cache path, so a test never writes next to the live app.
 
 Coverage
-- CI fails below 80% total Go coverage, with the threshold in one place. New code is held to a higher bar: 95% on new lines and branches once a Sonar quality gate is wired in. Gaps are found by intersecting the coverage profile with the diff.
+- CI fails below 90% total Go coverage, with the threshold in one place. New code is held to a higher bar: 95% on new lines and branches once a Sonar quality gate is wired in. Gaps are found by intersecting the coverage profile with the diff.
 - The threshold is never lowered and files are never excluded just to pass. Wiring that cannot be unit tested, such as the bootstrap file, may stay uncovered if the total still passes.
 
 Documentation

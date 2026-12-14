@@ -61,3 +61,26 @@ func TestMarkDoneRemovesFromPending(t *testing.T) {
 		t.Fatalf("items = %+v", items)
 	}
 }
+
+func TestOperationsReportDatabaseFailure(t *testing.T) {
+	o, s := newOutbox(t)
+	tx, err := s.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Enqueue(tx, "k", "comment", `{}`); err == nil {
+		t.Error("enqueue on a finished transaction must fail")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Pending(); err == nil {
+		t.Error("pending on a closed database must fail")
+	}
+	if err := o.MarkDone("k"); err == nil {
+		t.Error("mark done on a closed database must fail")
+	}
+}

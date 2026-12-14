@@ -468,3 +468,105 @@ func TestEventsRejectABadLastEventID(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 }
+
+func closedFixture(t *testing.T) *fixture {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pipeline.New(st.DB)
+	f := &fixture{h: New(p, testToken).Handler(), pipe: p, task: "t1"}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestDatabaseFailureIsA500WithoutDetails(t *testing.T) {
+	f := closedFixture(t)
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/api/tasks", ""},
+		{"GET", "/api/tasks/t1", ""},
+		{"GET", "/api/approvals", ""},
+		{"GET", "/api/events", ""},
+		{"POST", "/api/tasks/t1/stages/intake/versions/1/approve", ""},
+		{"POST", "/api/tasks/t1/stages/intake/versions/1/reject", `{"reason":"x"}`},
+		{"POST", "/api/tasks/t1/stages/intake/versions/1/request-changes", `{"comment":"x"}`},
+		{"POST", "/api/tasks/t1/stages/intake/versions/1/edit", `{"output":{}}`},
+	} {
+		rec := f.do(t, c.method, c.path, c.body, nil)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s %s: status = %d", c.method, c.path, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "sql") || strings.Contains(rec.Body.String(), "closed") {
+			t.Errorf("%s %s leaks internals: %s", c.method, c.path, rec.Body)
+		}
+	}
+}
+
+func TestActionsRejectBadJSONBodies(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	for _, action := range []string{"reject", "request-changes", "edit"} {
+		if rec := f.action(t, "intake", v, action, `not json`); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s with a bad body: %d", action, rec.Code)
+		}
+		if rec := f.action(t, "intake", v, action, `{"unknown":1}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s with an unknown field: %d", action, rec.Code)
+		}
+		if rec := f.action(t, "bogus", v, action, `{}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s with a bad stage: %d", action, rec.Code)
+		}
+	}
+	if rec := f.action(t, "intake", v, "request-changes", `{"comment":" "}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("blank comment: %d", rec.Code)
+	}
+}
+
+func TestResolvedAndStaleActionsAreConflicts(t *testing.T) {
+	f := newFixture(t)
+	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	f.action(t, "intake", v, "request-changes", `{"comment":"fix"}`)
+	for action, body := range map[string]string{"reject": `{"reason":"x"}`, "request-changes": `{"comment":"x"}`} {
+		if rec := f.action(t, "intake", v, action, body); rec.Code != http.StatusConflict {
+			t.Errorf("%s on a version already sent back: %d", action, rec.Code)
+		}
+	}
+}
+
+func TestGetTaskWithoutVersionsHasAnEmptyList(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, "GET", "/api/tasks/"+f.task, "", nil)
+	if !strings.Contains(rec.Body.String(), `"versions":[]`) {
+		t.Fatalf("body = %s", rec.Body)
+	}
+}
+
+func TestApprovalsAreAnEmptyArrayNotNull(t *testing.T) {
+	rec := newFixture(t).do(t, "GET", "/api/approvals", "", nil)
+	if strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("body = %q", rec.Body)
+	}
+}
+
+func TestLoadOrCreateTokenReportsFileSystemErrors(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "afile")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateToken(filepath.Join(file, "token")); err == nil {
+		t.Error("a path below a regular file must fail")
+	}
+	if _, err := LoadOrCreateToken(filepath.Join(dir, "missing-dir", "token")); err == nil {
+		t.Error("a missing directory must fail")
+	}
+	sub := filepath.Join(dir, "adir")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateToken(sub); err == nil {
+		t.Error("a directory is not a token file")
+	}
+}

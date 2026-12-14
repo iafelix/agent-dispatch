@@ -197,3 +197,34 @@ func TestChangedHandlesRenames(t *testing.T) {
 		t.Fatalf("changed = %v, err = %v", got, err)
 	}
 }
+
+func TestListWithoutAnyWorktreeRootIsEmpty(t *testing.T) {
+	m, repo := newRepo(t) // the root directory is only created by the first Create
+	got, err := m.List(context.Background(), repo)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("list = %v, err = %v", got, err)
+	}
+}
+
+func TestListFailsOutsideARepository(t *testing.T) {
+	m, _ := newRepo(t)
+	if _, err := m.List(context.Background(), t.TempDir()); err == nil {
+		t.Fatal("expected error for a directory that is not a repository")
+	}
+}
+
+func TestCreateRejectsRefsGitConsidersInvalid(t *testing.T) {
+	m, repo := newRepo(t)
+	for _, branch := range []string{"feat/x.lock", "feat//x", "feat/x/"} {
+		if _, err := m.Create(context.Background(), repo, "t1", branch, "main"); err == nil {
+			t.Errorf("%q: expected error", branch)
+		}
+	}
+}
+
+func TestCreateFailsForAnUnknownBase(t *testing.T) {
+	m, repo := newRepo(t)
+	if _, err := m.Create(context.Background(), repo, "t1", "feat/x", "no-such-base"); err == nil {
+		t.Fatal("expected error")
+	}
+}
