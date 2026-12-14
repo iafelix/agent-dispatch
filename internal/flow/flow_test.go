@@ -1,0 +1,230 @@
+package flow
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iafelix/agent-dispatch/internal/budget"
+	"github.com/iafelix/agent-dispatch/internal/pipeline"
+	"github.com/iafelix/agent-dispatch/internal/runs"
+	"github.com/iafelix/agent-dispatch/internal/scheduler"
+	"github.com/iafelix/agent-dispatch/internal/store"
+	"github.com/iafelix/agent-dispatch/internal/worktree"
+)
+
+const usageJSON = `{"totalPremiumRequestCost":1,"totalNanoAiu":1000,"modelMetrics":{"m":{"usage":{"inputTokens":100,"outputTokens":20}}}}`
+
+const goodDesign = `{\"decisions\":[\"keep it small\"],\"files\":[\"feature.txt\"],\"test_plan\":[\"check the file\"]}`
+
+// fakeAgent answers the design stage with JSON and the code stage by writing feature.txt.
+// designAnswers lists the answers to give for successive design calls; the last repeats.
+func fakeAgent(t *testing.T, designAnswers ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	var cases string
+	for i, a := range designAnswers {
+		cases += "  " + string(rune('0'+i)) + `) answer='` + a + `';;` + "\n"
+	}
+	last := string(rune('0' + len(designAnswers) - 1))
+	script := `#!/bin/sh
+prompt="$2"
+usage=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--usage-output-file" ]; then usage="$2"; fi
+  shift
+done
+[ -n "$usage" ] && printf '%s' '` + usageJSON + `' > "$usage"
+case "$prompt" in
+*"STAGE: design"*)
+  n=$(cat ` + dir + `/count 2>/dev/null || echo 0)
+  [ "$n" -gt ` + last + ` ] && n=` + last + `
+  case "$n" in
+` + cases + `  esac
+  echo $((n+1)) > ` + dir + `/count
+  ;;
+*)
+  echo done > feature.txt
+  answer='implemented'
+  ;;
+esac
+printf '{"type":"assistant.message","data":{"content":"%s","phase":"final_answer"}}\n' "$answer"
+echo '{"type":"result","sessionId":"s1","exitCode":0}'
+`
+	path := filepath.Join(dir, "copilot")
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+type env struct {
+	deps Deps
+	db   *sql.DB
+	repo string
+}
+
+func newEnv(t *testing.T, agent string, limits budget.Limits, verify []string) *env {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	repo := filepath.Join(t.TempDir(), "example-repo")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	p := pipeline.New(st.DB)
+	r := runs.New(st.DB)
+	deps := Deps{
+		DB: st.DB, Pipe: p, Runs: r,
+		Sched:  scheduler.New(scheduler.Config{Command: agent, Workers: 1}, r, budget.New(r, limits), p),
+		WT:     worktree.New(filepath.Join(t.TempDir(), "worktrees")),
+		Verify: verify,
+	}
+	return &env{deps: deps, db: st.DB, repo: repo}
+}
+
+func (e *env) request() Request {
+	return Request{RepoPath: e.repo, Title: "Add the feature file", Description: "Create feature.txt", Base: "main",
+		DesignTimeout: 20 * time.Second, CodeTimeout: 20 * time.Second}
+}
+
+func approveAll(stages *[]string) Approver {
+	return func(stage, _ string) (bool, error) {
+		*stages = append(*stages, stage)
+		return true, nil
+	}
+}
+
+func TestRunHappyPath(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"test", "-f", "feature.txt"})
+	var stages []string
+	rep, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(stages, ",") != "intake,design,review" {
+		t.Fatalf("approvals asked = %v", stages)
+	}
+	if strings.Join(rep.Files, ",") != "feature.txt" || !rep.VerifyOK {
+		t.Fatalf("report = %+v", rep)
+	}
+	if st, _ := e.deps.Pipe.State(rep.TaskID); st != pipeline.StateReviewing {
+		t.Fatalf("state = %s", st)
+	}
+	if rep.Totals.Runs != 2 || rep.Totals.Tokens != 240 {
+		t.Fatalf("totals = %+v", rep.Totals)
+	}
+	if _, err := os.Stat(filepath.Join(rep.Worktree, "feature.txt")); err != nil {
+		t.Fatal("worktree must be kept for review")
+	}
+}
+
+func TestRunStopsWhenTheDesignIsRejected(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	approve := func(stage, _ string) (bool, error) { return stage != "design", nil }
+	_, err := Run(context.Background(), e.deps, e.request(), approve, io.Discard)
+	if !errors.Is(err, ErrRejected) {
+		t.Fatalf("err = %v", err)
+	}
+	var n int
+	e.db.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("runs = %d, want only the design run", n)
+	}
+	if entries, _ := os.ReadDir(e.deps.WT.Root); len(entries) != 0 {
+		t.Fatal("no worktree may exist before the design is approved")
+	}
+}
+
+func TestRunRetriesAMalformedDesignOnce(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, "not json at all", goodDesign), budget.Limits{}, []string{"true"})
+	var stages []string
+	rep, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Totals.Runs != 3 {
+		t.Fatalf("runs = %d, want 2 design attempts and 1 code run", rep.Totals.Runs)
+	}
+}
+
+func TestRunFailsWhenTheDesignStaysMalformed(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, "nope"), budget.Limits{}, []string{"true"})
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); !errors.Is(err, ErrBadDesign) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunReportsAFailedVerification(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"test", "-f", "missing.txt"})
+	var stages []string
+	rep, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.VerifyOK {
+		t.Fatal("verification must be reported as failed")
+	}
+}
+
+func TestRunStopsWhenTheBudgetRefuses(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{MaxRunsPerTask: 1}, []string{"true"})
+	var stages []string
+	var ex *budget.ExceededError
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); !errors.As(err, &ex) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunRejectsAnUnregisteredOrNonRepoPath(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	req := e.request()
+	req.RepoPath = t.TempDir()
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, req, approveAll(&stages), io.Discard); err == nil {
+		t.Fatal("expected error for a path that is not a git repository")
+	}
+}
+
+func TestParseDesign(t *testing.T) {
+	d, err := ParseDesign("Here it is:\n```json\n{\"decisions\":[\"a\"],\"files\":[\"x.go\"],\"test_plan\":[\"t\"]}\n```\n")
+	if err != nil || d.Files[0] != "x.go" {
+		t.Fatalf("design = %+v, err = %v", d, err)
+	}
+	for _, bad := range []string{"", "no json", `{"files":[],"test_plan":["t"]}`, `{"files":["x"],"test_plan":[]}`, `{"files":["../../etc/passwd"],"test_plan":["t"]}`, `{"files":["/abs"],"test_plan":["t"]}`} {
+		if _, err := ParseDesign(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestApproverErrorStopsTheRun(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	boom := errors.New("terminal closed")
+	_, err := Run(context.Background(), e.deps, e.request(), func(string, string) (bool, error) { return false, boom }, io.Discard)
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+}

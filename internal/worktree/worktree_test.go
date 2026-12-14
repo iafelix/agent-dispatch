@@ -156,3 +156,44 @@ func TestRemoveUnknownTaskIsAnError(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestChangedListsModifiedAndNewFiles(t *testing.T) {
+	m, repo := newRepo(t)
+	path, err := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.Changed(context.Background(), path); err != nil || len(got) != 0 {
+		t.Fatalf("clean worktree: %v, %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "a.txt"), []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "new file.txt"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Changed(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "a.txt,new file.txt" {
+		t.Fatalf("changed = %v", got)
+	}
+}
+
+func TestChangedRejectsPathsOutsideTheRoot(t *testing.T) {
+	m, _ := newRepo(t)
+	if _, err := m.Changed(context.Background(), t.TempDir()); err == nil {
+		t.Fatal("expected error for a path outside the managed root")
+	}
+}
+
+func TestChangedHandlesRenames(t *testing.T) {
+	m, repo := newRepo(t)
+	path, _ := m.Create(context.Background(), repo, "t1", "feat/x", "main")
+	git(t, path, "mv", "a.txt", "b.txt")
+	got, err := m.Changed(context.Background(), path)
+	if err != nil || strings.Join(got, ",") != "b.txt" {
+		t.Fatalf("changed = %v, err = %v", got, err)
+	}
+}

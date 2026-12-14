@@ -24,7 +24,10 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: dispatch status|backup [--db path] [destination]")
+		return errors.New("usage: dispatch status|backup|try [--db path] [destination]")
+	}
+	if args[0] == "try" {
+		return try(args[1:], out)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dbPath := fs.String("db", defaultDB, "database path")
