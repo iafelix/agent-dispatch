@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 )
@@ -26,6 +27,10 @@ const (
 	tokenBytes    = 32
 	tokenFileMode = 0o600
 	approverName  = "local user"
+
+	defaultPollInterval = 500 * time.Millisecond
+	defaultHeartbeat    = 15 * time.Second
+	eventBatch          = 100
 )
 
 var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
@@ -34,10 +39,16 @@ var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1":
 type Server struct {
 	pipe  *pipeline.Pipeline
 	token string
+	// PollInterval is how often the event stream looks for new changes.
+	PollInterval time.Duration
+	// Heartbeat is how often an idle event stream sends a comment to keep the connection open.
+	Heartbeat time.Duration
 }
 
 // New returns a Server that accepts requests carrying the given bearer token.
-func New(p *pipeline.Pipeline, token string) *Server { return &Server{pipe: p, token: token} }
+func New(p *pipeline.Pipeline, token string) *Server {
+	return &Server{pipe: p, token: token, PollInterval: defaultPollInterval, Heartbeat: defaultHeartbeat}
+}
 
 // Handler returns the API handler with Host, Origin and token checks applied.
 func (s *Server) Handler() http.Handler {
@@ -45,6 +56,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /api/approvals", s.listApprovals)
+	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/approve", s.approve)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/reject", s.reject)
 	mux.HandleFunc("POST /api/tasks/{id}/stages/{stage}/versions/{version}/request-changes", s.requestChanges)
@@ -340,4 +352,71 @@ func ValidateLoopbackAddr(addr string) error {
 		return fmt.Errorf("api: %q is not a loopback address; the API listens on localhost only", addr)
 	}
 	return nil
+}
+
+// events streams the change log as server-sent events. Each event carries ids only, so
+// the client refetches what it needs through the authenticated endpoints. A client can
+// resume with Last-Event-ID; without it the stream starts from now.
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	last, ok := s.startingEvent(w, r)
+	if !ok {
+		return
+	}
+	// The server's write timeout must not cut a long-lived stream.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	flusher, canFlush := w.(http.Flusher)
+	if !canFlush {
+		serverError(w, errors.New("streaming is not supported"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, ": connected\n\n")
+	flusher.Flush()
+
+	poll := time.NewTicker(s.PollInterval)
+	defer poll.Stop()
+	beat := time.NewTicker(s.Heartbeat)
+	defer beat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-beat.C:
+			_, _ = io.WriteString(w, ": ping\n\n")
+			flusher.Flush()
+		case <-poll.C:
+			evs, err := s.pipe.EventsSince(last, eventBatch)
+			if err != nil {
+				return
+			}
+			for _, e := range evs {
+				payload, _ := json.Marshal(map[string]string{"task_id": e.TaskID, "ref": e.Ref, "at": e.At})
+				if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.ID, e.Kind, payload); err != nil {
+					return
+				}
+				last = e.ID
+			}
+			if len(evs) > 0 {
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+func (s *Server) startingEvent(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 0 {
+			fail(w, http.StatusBadRequest, "invalid Last-Event-ID")
+			return 0, false
+		}
+		return id, true
+	}
+	id, err := s.pipe.LastEventID()
+	if err != nil {
+		serverError(w, err)
+		return 0, false
+	}
+	return id, true
 }

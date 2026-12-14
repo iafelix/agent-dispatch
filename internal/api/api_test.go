@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
@@ -352,6 +355,116 @@ func TestActionBodiesAreCapped(t *testing.T) {
 	v, _ := f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
 	big := `{"reason":"` + strings.Repeat("x", maxBodyBytes) + `"}`
 	if rec := f.action(t, "intake", v, "reject", big); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+// stream opens /api/events on a real server and returns a channel of raw lines.
+func (f *fixture) stream(t *testing.T, lastID string, s *Server) (<-chan string, func()) {
+	t.Helper()
+	srv := httptest.NewServer(s.Handler())
+	req, _ := http.NewRequest("GET", srv.URL+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	if lastID != "" {
+		req.Header.Set("Last-Event-ID", lastID)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status = %d, type = %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	return lines, func() { cancel(); resp.Body.Close(); srv.Close() }
+}
+
+func waitFor(t *testing.T, lines <-chan string, prefix string) string {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.Fatalf("stream closed while waiting for %q", prefix)
+			}
+			if strings.HasPrefix(l, prefix) {
+				return l
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for %q", prefix)
+		}
+	}
+}
+
+func fastServer(f *fixture) *Server {
+	s := New(f.pipe, testToken)
+	s.PollInterval = 20 * time.Millisecond
+	s.Heartbeat = 60 * time.Millisecond
+	return s
+}
+
+func TestEventsRequireAToken(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, "GET", "/api/events", "", func(r *http.Request) { r.Header.Del("Authorization") })
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
+func TestEventsStreamNewChangesWithoutOutput(t *testing.T) {
+	f := newFixture(t)
+	lines, closeStream := f.stream(t, "", fastServer(f))
+	defer closeStream()
+	waitFor(t, lines, ": connected")
+	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{"secret":"do-not-leak"}`)
+	waitFor(t, lines, "event: version.created")
+	data := waitFor(t, lines, "data: ")
+	if !strings.Contains(data, f.task) || strings.Contains(data, "do-not-leak") {
+		t.Fatalf("data = %s", data)
+	}
+}
+
+func TestEventsDoNotReplayHistoryWithoutLastEventID(t *testing.T) {
+	f := newFixture(t) // creating the task already logged an event
+	lines, closeStream := f.stream(t, "", fastServer(f))
+	defer closeStream()
+	waitFor(t, lines, ": connected")
+	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	first := waitFor(t, lines, "event: ")
+	if first != "event: version.created" {
+		t.Fatalf("replayed old history: %s", first)
+	}
+}
+
+func TestEventsResumeFromLastEventID(t *testing.T) {
+	f := newFixture(t)
+	f.pipe.AddVersion(f.task, pipeline.StageIntake, `{}`)
+	evs, _ := f.pipe.EventsSince(0, 100)
+	lines, closeStream := f.stream(t, strconv.FormatInt(evs[len(evs)-2].ID, 10), fastServer(f))
+	defer closeStream()
+	waitFor(t, lines, "id: "+strconv.FormatInt(evs[len(evs)-1].ID, 10))
+}
+
+func TestEventsSendHeartbeats(t *testing.T) {
+	f := newFixture(t)
+	lines, closeStream := f.stream(t, "", fastServer(f))
+	defer closeStream()
+	waitFor(t, lines, ": ping")
+}
+
+func TestEventsRejectABadLastEventID(t *testing.T) {
+	f := newFixture(t)
+	rec := f.do(t, "GET", "/api/events", "", func(r *http.Request) { r.Header.Set("Last-Event-ID", "abc") })
+	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d", rec.Code)
 	}
 }

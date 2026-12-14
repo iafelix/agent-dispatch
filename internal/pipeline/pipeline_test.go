@@ -3,7 +3,9 @@ package pipeline
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/store"
 )
@@ -383,5 +385,97 @@ func TestEditRejectsAnOldVersionAndBadJSON(t *testing.T) {
 	v3, _ := p.AddVersion(id, StageIntake, `{}`)
 	if _, err := p.Edit(id, StageIntake, v3, "me", `nope`); err == nil {
 		t.Fatal("expected error for invalid JSON")
+	}
+}
+
+func kinds(evs []Event) string {
+	var out []string
+	for _, e := range evs {
+		out = append(out, e.Kind)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestEventsAreRecordedByTriggersInOrder(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	p.Advance(id, StateNew, StateSized)
+	v, _ := p.AddVersion(id, StageIntake, `{}`)
+	p.Approve(id, StageIntake, v, "me")
+	if _, err := p.db.Exec(`INSERT INTO runs(task_id, stage, engine) VALUES (?, 'design', 'copilot')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.Exec(`UPDATE runs SET status = 'succeeded'`); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := p.EventsSince(0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "task.created,task.state,version.created,version.updated,run.started,run.updated"
+	if kinds(evs) != want {
+		t.Fatalf("events = %s", kinds(evs))
+	}
+	if evs[1].Ref != "sized" || evs[2].Ref != "intake/1" || evs[0].TaskID != id {
+		t.Fatalf("events = %+v", evs)
+	}
+	for i := 1; i < len(evs); i++ {
+		if evs[i].ID <= evs[i-1].ID {
+			t.Fatal("event ids must increase")
+		}
+	}
+}
+
+func TestEventsSinceResumesAndLimits(t *testing.T) {
+	p := newPipeline(t)
+	mustTask(t, p)
+	mustTask(t, p)
+	mustTask(t, p)
+	first, _ := p.EventsSince(0, 2)
+	if len(first) != 2 {
+		t.Fatalf("limit not applied: %d", len(first))
+	}
+	rest, _ := p.EventsSince(first[1].ID, 100)
+	if len(rest) != 1 {
+		t.Fatalf("resume returned %d", len(rest))
+	}
+	if last, _ := p.LastEventID(); last != rest[0].ID {
+		t.Fatalf("last = %d", last)
+	}
+}
+
+func TestNoEventForAnUnchangedState(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	p.db.Exec(`UPDATE tasks SET state = 'new' WHERE id = ?`, id)
+	evs, _ := p.EventsSince(0, 100)
+	if kinds(evs) != "task.created" {
+		t.Fatalf("events = %s", kinds(evs))
+	}
+}
+
+func TestEventsNeverCarryStageOutput(t *testing.T) {
+	p := newPipeline(t)
+	id := mustTask(t, p)
+	p.AddVersion(id, StageIntake, `{"secret":"do-not-leak"}`)
+	evs, _ := p.EventsSince(0, 100)
+	for _, e := range evs {
+		if strings.Contains(e.Kind+e.TaskID+e.Ref, "do-not-leak") {
+			t.Fatalf("event leaks output: %+v", e)
+		}
+	}
+}
+
+func TestPurgeEventsRemovesOldRows(t *testing.T) {
+	p := newPipeline(t)
+	mustTask(t, p)
+	p.db.Exec(`UPDATE events SET at = '2020-01-01T00:00:00.000Z'`)
+	mustTask(t, p)
+	n, err := p.PurgeEvents(time.Hour)
+	if err != nil || n != 1 {
+		t.Fatalf("purged %d, err = %v", n, err)
+	}
+	if evs, _ := p.EventsSince(0, 100); len(evs) != 1 {
+		t.Fatalf("remaining = %d", len(evs))
 	}
 }

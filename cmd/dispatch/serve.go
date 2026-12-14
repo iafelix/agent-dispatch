@@ -23,6 +23,7 @@ const (
 	writeTimeout       = 30 * time.Second
 	idleTimeout        = 60 * time.Second
 	shutdownGraceDelay = 5 * time.Second
+	eventRetention     = 7 * 24 * time.Hour
 )
 
 // serve runs the local HTTP API until the context ends.
@@ -58,6 +59,9 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if _, err := pipe.MarkInterrupted(); err != nil {
+		return err
+	}
+	if _, err := pipe.PurgeEvents(eventRetention); err != nil {
 		return err
 	}
 

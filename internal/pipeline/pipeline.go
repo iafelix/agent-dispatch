@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // State is a task lifecycle state.
@@ -452,4 +453,49 @@ func (p *Pipeline) Edit(taskID string, stage Stage, version int, editor, output 
 		return 0, err
 	}
 	return v, tx.Commit()
+}
+
+// Event is one entry of the change log. It names what changed, never its content.
+type Event struct {
+	ID     int64  `json:"id"`
+	Kind   string `json:"kind"`
+	TaskID string `json:"task_id"`
+	Ref    string `json:"ref,omitempty"`
+	At     string `json:"at"`
+}
+
+const eventTimeLayout = "2006-01-02T15:04:05.000Z"
+
+// EventsSince returns up to limit events with an id greater than afterID, oldest first.
+func (p *Pipeline) EventsSince(afterID int64, limit int) ([]Event, error) {
+	rows, err := p.db.Query(`SELECT id, kind, task_id, ref, at FROM events WHERE id > ? ORDER BY id LIMIT ?`, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.Kind, &e.TaskID, &e.Ref, &e.At); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// LastEventID is the id of the newest event, or 0 when there are none.
+func (p *Pipeline) LastEventID() (int64, error) {
+	var id int64
+	err := p.db.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM events`).Scan(&id)
+	return id, err
+}
+
+// PurgeEvents deletes events older than maxAge and returns how many.
+func (p *Pipeline) PurgeEvents(maxAge time.Duration) (int64, error) {
+	res, err := p.db.Exec(`DELETE FROM events WHERE at < ?`, time.Now().Add(-maxAge).UTC().Format(eventTimeLayout))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
