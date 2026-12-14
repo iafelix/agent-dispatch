@@ -1,0 +1,7 @@
+# Spell check for code, comments and docs. Everything is written in US English.
+[default]
+locale = "en-us"
+
+[files]
+# Generated or hashed content that is not prose.
+extend-exclude = ["web/package-lock.json", "go.sum"]

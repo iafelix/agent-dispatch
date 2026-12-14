@@ -19,7 +19,7 @@ The full suite must be green before you send a change. Read [AGENTS.md](AGENTS.m
 - New state goes through `internal/store` with a numbered migration.
 - Keep files small and cohesive.
 
-Before you push, install the hook once per clone. It runs the same checks as CI (format, vet, lint, race tests with the coverage gate, govulncheck, secret scan, private-path and identity checks, Trivy and Semgrep), so a red CI is found on your machine. It needs `lefthook`, `golangci-lint`, `gitleaks`, `trivy` and `semgrep` installed.
+Before you push, install the hook once per clone. It runs the same checks as CI (format, vet, lint, race tests with the coverage gate, govulncheck, secret scan, private-path and identity checks, Trivy, Semgrep and a spell check in US English), so a red CI is found on your machine. It needs `lefthook`, `golangci-lint`, `gitleaks`, `trivy`, `semgrep` and `typos` installed.
 
 ```bash
 lefthook install
