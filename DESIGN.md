@@ -112,6 +112,28 @@ Lessons from the Paperclip `{id}` badge bug: agent text is untrusted. The UI ren
 - Agents run with the user's existing CLI credentials. Nothing stores secrets.
 - Each run gets a minimal environment and its own worktree.
 
+## Engineering baseline
+
+Adopted from two reference projects: a Go and SQLite review daemon (strict invariants, layered security CI, conventional commits) and a TypeScript control plane (PR template, issue templates, definition of done, dependency policy). The files exist from the first commit, so no rule is retrofitted later.
+
+- `AGENTS.md`: hard invariants, engineering rules, public repository hygiene, verification and definition of done.
+- `CONTRIBUTING.md`: workflow, branch names, conventional commits, pull request rules, security reporting.
+- `SECURITY.md`: private vulnerability reporting and a threat model summary.
+- `.github/PULL_REQUEST_TEMPLATE.md`: summary, linked work, what changed, verification, invariants and risks, not touched, model used, checklist.
+- `.github/ISSUE_TEMPLATE/`: bug report and feature request forms, blank issues disabled.
+- `.github/workflows/ci.yml`: Go format, vet, lint, test, module drift and govulncheck; web lint, typecheck, test and build; Trivy; gitleaks over the full history; Semgrep. Actions are pinned by commit SHA, permissions are read-only, and Go and web jobs skip until `go.mod` or `web/package.json` exist.
+- `.github/dependabot.yml`: weekly, one pull request per update, for Go modules, npm and GitHub Actions.
+- `.github/CODEOWNERS`, `.golangci.yml` (bug-catching linters only) and `.gitleaks.toml` (default rules, allowlist only for proven false positives).
+
+Still to add when there is code to protect:
+
+- Branch protection on `main`: required status checks, required review, signed commits, no force push, no deletion.
+- A release workflow that derives the version and the notes from conventional commits, with `Release-As:` and `Important:` trailers.
+- A CI job that runs the suite under a strict git configuration, since the app drives git worktrees.
+- Per-user cache isolation for tests, so a test never touches the live data directory.
+- A pull request body check in CI that enforces the template sections.
+- A PR review bot (for example Greptile or a Sonar quality gate) as a required check once the repository has real changes.
+
 ## Architecture
 
 - `cmd/dispatch`: single static binary with an embedded React UI.
@@ -135,6 +157,7 @@ Lessons from the Paperclip `{id}` badge bug: agent text is untrusted. The UI ren
 
 ## Milestones
 
+0. Engineering baseline: contributing and agent rules, templates, CI, security scans, dependency updates.
 1. Store, versioned stage records, the state machine and a `status` CLI.
 2. Engine runner, worktree lifecycle, budgets and recovery.
 3. Minimal UI over the HTTP and SSE API: task list, pending approvals inbox, stage view with diff, approve, request changes, edit, reject, live logs.

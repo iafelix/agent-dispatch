@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Detect Go module
+        id: mod
+        run: echo "present=$([ -f go.mod ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: steps.mod.outputs.present == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Module drift
+        if: steps.mod.outputs.present == 'true'
+        run: go mod tidy -diff
+      - name: Format
+        if: steps.mod.outputs.present == 'true'
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        if: steps.mod.outputs.present == 'true'
+        run: go vet ./...
+      - name: Lint
+        if: steps.mod.outputs.present == 'true'
+        uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8
+        with:
+          version: v2.16.0
+      - name: Test
+        if: steps.mod.outputs.present == 'true'
+        run: go test ./...
+      - name: Reachable vulnerabilities
+        if: steps.mod.outputs.present == 'true'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  web:
+    name: Web checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Detect web package
+        id: web
+        run: echo "present=$([ -f web/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.web.outputs.present == 'true'
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        if: steps.web.outputs.present == 'true'
+        run: npm ci
+        working-directory: web
+      - name: Lint, typecheck, test and build
+        if: steps.web.outputs.present == 'true'
+        run: npm run lint && npm run typecheck && npm test && npm run build
+        working-directory: web
+
+  deps:
+    name: Dependency scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Trivy
+        run: >
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.73.0
+          fs --scanners vuln,misconfig --exit-code 1 --ignore-unfixed .
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks over the full history
+        run: >
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1
+          git /repo --no-banner --redact
+
+  sast:
+    name: Static analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Semgrep
+        run: >
+          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep
+          semgrep scan --config=p/golang --config=p/secrets --config=p/typescript
+          --metrics=off --severity=ERROR --error
