@@ -1,0 +1,82 @@
+// Command dispatch is the agent-dispatch binary.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+
+	"github.com/iafelix/agent-dispatch/internal/pipeline"
+	"github.com/iafelix/agent-dispatch/internal/store"
+)
+
+const defaultDB = "data/dispatch.db"
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: dispatch status|backup [--db path] [destination]")
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	dbPath := fs.String("db", defaultDB, "database path")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	switch args[0] {
+	case "status":
+		return status(*dbPath, out)
+	case "backup":
+		return backup(*dbPath, fs.Arg(0), out)
+	default:
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+
+func status(dbPath string, out io.Writer) error {
+	s, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	counts, err := pipeline.New(s.DB).CountByState()
+	if err != nil {
+		return err
+	}
+	total := 0
+	states := make([]string, 0, len(counts))
+	for st, n := range counts {
+		total += n
+		states = append(states, string(st))
+	}
+	sort.Strings(states)
+	fmt.Fprintf(out, "tasks: %d\n", total)
+	for _, st := range states {
+		fmt.Fprintf(out, "  %s: %d\n", st, counts[pipeline.State(st)])
+	}
+	return nil
+}
+
+func backup(dbPath, dest string, out io.Writer) error {
+	if dest == "" {
+		return errors.New("backup needs a destination path")
+	}
+	s, err := store.Open(dbPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Backup(dest); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "backup written to", dest)
+	return err
+}

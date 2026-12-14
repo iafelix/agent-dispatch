@@ -1,0 +1,248 @@
+// Package pipeline holds the task state machine, stage versions and approvals.
+package pipeline
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// State is a task lifecycle state.
+type State string
+
+// Task lifecycle states.
+const (
+	StateNew         State = "new"
+	StateSized       State = "sized"
+	StatePlanned     State = "planned"
+	StateDesigned    State = "designed"
+	StateRunning     State = "running"
+	StateReviewing   State = "reviewing"
+	StateMerged      State = "merged"
+	StateCleaned     State = "cleaned"
+	StateBlocked     State = "blocked"
+	StateInterrupted State = "interrupted"
+	StateFailed      State = "failed"
+)
+
+// Stage is a pipeline stage whose output is versioned.
+type Stage string
+
+// Pipeline stages, in order.
+const (
+	StageIntake Stage = "intake"
+	StageDesign Stage = "design"
+	StageCode   Stage = "code"
+	StageReview Stage = "review"
+)
+
+var stageOrder = []Stage{StageIntake, StageDesign, StageCode, StageReview}
+
+// Errors returned by pipeline operations.
+var (
+	ErrIllegalTransition = errors.New("illegal transition")
+	ErrConflict          = errors.New("state or version changed concurrently")
+	ErrNotApproved       = errors.New("stage output is not approved")
+	ErrStale             = errors.New("stage output is stale")
+)
+
+var forward = map[State][]State{
+	StateNew:         {StateSized},
+	StateSized:       {StatePlanned},
+	StatePlanned:     {StateDesigned},
+	StateDesigned:    {StateRunning},
+	StateRunning:     {StateReviewing},
+	StateReviewing:   {StateMerged},
+	StateMerged:      {StateCleaned},
+	StateInterrupted: {StateRunning},
+	StateBlocked:     {StateSized, StatePlanned, StateDesigned, StateRunning},
+	StateFailed:      {StateRunning},
+}
+
+var sideStates = []State{StateBlocked, StateInterrupted, StateFailed}
+
+// gate names the stage that must have an approved output before a transition.
+var gate = map[[2]State]Stage{
+	{StateSized, StatePlanned}:    StageIntake,
+	{StatePlanned, StateDesigned}: StageDesign,
+	{StateReviewing, StateMerged}: StageReview,
+}
+
+// Pipeline operates on the store database.
+type Pipeline struct{ db *sql.DB }
+
+// New returns a Pipeline over db.
+func New(db *sql.DB) *Pipeline { return &Pipeline{db: db} }
+
+func allowed(from, to State) bool {
+	for _, s := range forward[from] {
+		if s == to {
+			return true
+		}
+	}
+	if from == StateMerged || from == StateCleaned {
+		return false
+	}
+	for _, s := range sideStates {
+		if s == to {
+			return true
+		}
+	}
+	return false
+}
+
+// CreateTask registers a task for a registered repository.
+func (p *Pipeline) CreateTask(repoID, title string) (string, error) {
+	var id string
+	err := p.db.QueryRow(
+		`INSERT INTO tasks(id, repo_id, title) SELECT lower(hex(randomblob(8))), id, ? FROM repos WHERE id = ? RETURNING id`,
+		title, repoID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("repository %q is not registered", repoID)
+	}
+	return id, err
+}
+
+// State returns the current state of a task.
+func (p *Pipeline) State(taskID string) (State, error) {
+	var s State
+	err := p.db.QueryRow(`SELECT state FROM tasks WHERE id = ?`, taskID).Scan(&s)
+	return s, err
+}
+
+// Advance moves a task from one state to another. It fails with ErrConflict
+// if the task is no longer in from, so concurrent actions never race.
+func (p *Pipeline) Advance(taskID string, from, to State) error {
+	if !allowed(from, to) {
+		return fmt.Errorf("%w: %s -> %s", ErrIllegalTransition, from, to)
+	}
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if stage, gated := gate[[2]State{from, to}]; gated {
+		var n int
+		err := tx.QueryRow(
+			`SELECT COUNT(*) FROM stage_versions WHERE task_id = ? AND stage = ? AND approved_at IS NOT NULL AND stale = 0
+			 AND version = (SELECT MAX(version) FROM stage_versions WHERE task_id = ? AND stage = ?)`,
+			taskID, stage, taskID, stage).Scan(&n)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: %s", ErrNotApproved, stage)
+		}
+	}
+	res, err := tx.Exec(`UPDATE tasks SET state = ? WHERE id = ? AND state = ?`, to, taskID, from)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrConflict
+	}
+	return tx.Commit()
+}
+
+// AddVersion stores a new version of a stage output and marks every later
+// stage's versions stale, because they were built on the old output.
+func (p *Pipeline) AddVersion(taskID string, stage Stage, output string) (int, error) {
+	idx := stageIndex(stage)
+	if idx < 0 {
+		return 0, fmt.Errorf("unknown stage %q", stage)
+	}
+	if !json.Valid([]byte(output)) {
+		return 0, errors.New("stage output must be valid JSON")
+	}
+	tx, err := p.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var v int
+	err = tx.QueryRow(
+		`INSERT INTO stage_versions(task_id, stage, version, output)
+		 VALUES (?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM stage_versions WHERE task_id = ? AND stage = ?), ?)
+		 RETURNING version`, taskID, stage, taskID, stage, output).Scan(&v)
+	if err != nil {
+		return 0, err
+	}
+	for _, later := range stageOrder[idx+1:] {
+		if _, err := tx.Exec(`UPDATE stage_versions SET stale = 1 WHERE task_id = ? AND stage = ?`, taskID, later); err != nil {
+			return 0, err
+		}
+	}
+	return v, tx.Commit()
+}
+
+// Approve pins an approval to one version. It only succeeds on the latest,
+// non-stale version, compared and set in one transaction.
+func (p *Pipeline) Approve(taskID string, stage Stage, version int, approver string) error {
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var stale int
+	var latest int
+	err = tx.QueryRow(
+		`SELECT stale, (SELECT MAX(version) FROM stage_versions WHERE task_id = ? AND stage = ?)
+		 FROM stage_versions WHERE task_id = ? AND stage = ? AND version = ?`,
+		taskID, stage, taskID, stage, version).Scan(&stale, &latest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if stale == 1 {
+		return ErrStale
+	}
+	if version != latest {
+		return ErrConflict
+	}
+	if _, err := tx.Exec(
+		`UPDATE stage_versions SET approved_by = ?, approved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		 WHERE task_id = ? AND stage = ? AND version = ?`, approver, taskID, stage, version); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CountByState returns the number of tasks in each state.
+func (p *Pipeline) CountByState() (map[State]int, error) {
+	rows, err := p.db.Query(`SELECT state, COUNT(*) FROM tasks GROUP BY state`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[State]int{}
+	for rows.Next() {
+		var s State
+		var n int
+		if err := rows.Scan(&s, &n); err != nil {
+			return nil, err
+		}
+		out[s] = n
+	}
+	return out, rows.Err()
+}
+
+// MarkInterrupted flags tasks left running by a previous process.
+func (p *Pipeline) MarkInterrupted() (int64, error) {
+	res, err := p.db.Exec(`UPDATE tasks SET state = ? WHERE state = ?`, StateInterrupted, StateRunning)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func stageIndex(s Stage) int {
+	for i, o := range stageOrder {
+		if o == s {
+			return i
+		}
+	}
+	return -1
+}
