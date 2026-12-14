@@ -1,10 +1,19 @@
-## Summary
+## Thinking path
 
-<!-- What changed and why, in a few short sentences. Active voice. -->
+<!-- Trace from the project goal to this change, one short line per step, each following from the one before. End with the benefit. -->
+
+> -
+> -
 
 ## Linked work
 
-<!-- `Fixes #123`, `Refs #123`, or `ADO: [<number>](https://dev.azure.com/<org>/<project>/_workitems/edit/<number>)`. Do not reference private issues in a public repository. -->
+<!-- `Fixes #123`, `Refs #123`, or `ADO: [<number>](https://dev.azure.com/<org>/<project>/_workitems/edit/<number>)`. If there is no issue, describe the problem here. Do not reference private issues in a public repository. -->
+
+-
+
+## Related work searched
+
+<!-- Duplicate or related issues and pull requests you found and how this one differs, or "none found". -->
 
 -
 
@@ -16,7 +25,7 @@
 
 ## Verification
 
-<!-- Commands you ran and their results, or manual steps. Say what you skipped. -->
+<!-- Commands you ran and their results. For a fix, say how the failing test looked before the change. Say what you skipped and why. -->
 
 -
 
@@ -34,14 +43,19 @@
 
 ## Model used
 
-<!-- Provider, exact model and version, context size and any extra capability, or "none". -->
+<!-- Provider, exact model and version, context size and any extra capability, or "none". Do not guess values the runtime did not report. -->
 
 -
 
 ## Checklist
 
+- [ ] The thinking path traces from the project goal to this change
+- [ ] Related issues and pull requests were searched and linked
 - [ ] Tests were written first and pass
 - [ ] `gofmt`, `go vet`, `golangci-lint` and `go test ./...` pass
 - [ ] Contracts are synchronized across store, API and UI
 - [ ] Docs are updated when behavior or commands changed
+- [ ] The branch name describes the change and has no private identifiers
 - [ ] No secrets, private identifiers or screenshots in this change
+- [ ] All CI checks are green, including the coverage gate
+- [ ] Review comments are addressed before requesting merge

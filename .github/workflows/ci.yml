@@ -102,6 +102,11 @@ jobs:
         run: |
           out=$(git ls-files -- ':(glob)**/handoff/**' ':(glob)**/.omc/**') && test -z "$out"
           out=$(git log --all --no-renames --diff-filter=A --name-only --format= -- ':(glob)**/handoff/**' ':(glob)**/.omc/**') && test -z "$out"
+      - name: Work identity must never appear
+        run: |
+          pattern='kyn[d]ryl'
+          if git log --all --format='%an%n%ae%n%cn%n%ce%n%B' | grep -i -q "$pattern"; then echo "work identity found in commit metadata"; exit 1; fi
+          if git grep -i -q "$pattern" -- . ':!.github/workflows/ci.yml'; then echo "work identity found in tracked files"; exit 1; fi
 
   sast:
     name: Static analysis
