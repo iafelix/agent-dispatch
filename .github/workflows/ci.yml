@@ -21,7 +21,7 @@ jobs:
       - name: Detect Go module
         id: mod
         run: echo "present=$([ -f go.mod ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.mod.outputs.present == 'true'
         with:
           go-version-file: go.mod
