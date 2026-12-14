@@ -38,4 +38,19 @@ To run everything CI runs before you push, install the hook once with `lefthook 
 
 ## Releases
 
-Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds the UI, cross-compiles static binaries for Linux and macOS (amd64 and arm64) with the tag as the version, and publishes them with a `SHA256SUMS` file as a GitHub release. `dispatch version` prints the embedded version; a local build prints `dev`.
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds the UI, cross-compiles static binaries for Linux and macOS (amd64 and arm64) with the tag as the version, creates an SPDX 2.3 SBOM for each binary, and publishes the binaries, SBOMs, `SHA256SUMS`, and Sigstore signature bundles as a GitHub release. `dispatch version` prints the embedded version; a local build prints `dev`.
+
+Verify a downloaded binary and its SBOM with Cosign, using the matching `.sigstore.json` bundle:
+
+```bash
+cosign verify-blob dispatch-linux-amd64 \
+  --bundle dispatch-linux-amd64.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/iafelix/agent-dispatch/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-blob dispatch-linux-amd64.spdx.json \
+  --bundle dispatch-linux-amd64.spdx.json.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/iafelix/agent-dispatch/.github/workflows/release.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`workflow_dispatch` runs the same build, SBOM generation, signing and verification steps without publishing a release.

@@ -137,7 +137,7 @@ Roles
 Theming
 - The UI uses design tokens as CSS variables (colors, radius, type, spacing) and a theme is one CSS file plus an avatar set. The default `norse` theme is an adapted version of an existing theme, rewritten against this UI's own markup.
 - The emblem (`emblem.png`) is the brand mark for the header and the login screen. The favicon is the three-triangle mark from the emblem, redrawn as a simple SVG.
-- Role avatars show on every stage and gate, for example "Mimir proposes design v3". Light and dark modes, and a high-contrast check in CI.
+- Role avatars show on every stage and gate, for example "Mimir proposes design v3". Until the API identifies the executing role, the code stage shows both possible roles, Thor and Loki. Light and dark modes, and a high-contrast check in CI.
 - Assets are small, optimized and embedded in the binary. Before bundling, confirm each avatar and emblem is owned or licensed for publication, and record the source in `assets/README.md`. Generated images are used only if their terms allow it. Assets carry neutral file names.
 - Themes are never able to hide approval controls or change their meaning: a test checks that gates stay visible and contrast stays above the accessibility minimum.
 
@@ -224,7 +224,7 @@ Adopted from two reference projects: a Go and SQLite review daemon (strict invar
 Still to add when there is code to protect:
 
 - Branch protection on `main`: required status checks, required review, signed commits, no force push, no deletion.
-- A release workflow that derives the version and the notes from conventional commits, with `Release-As:` and `Important:` trailers.
+- The release workflow still needs to derive the version and notes from conventional commits, with `Release-As:` and `Important:` trailers. Tag releases already include signed binaries, SPDX SBOMs and checksums.
 - A CI job that runs the suite under a strict git configuration, since the app drives git worktrees.
 - Per-user cache isolation for tests, so a test never touches the live data directory.
 - A pull request body check in CI that enforces the template sections.
