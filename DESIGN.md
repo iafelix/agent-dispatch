@@ -137,7 +137,7 @@ Roles
 Theming
 - The UI uses design tokens as CSS variables (colors, radius, type, spacing) and a theme is one CSS file plus an avatar set. The default `norse` theme is an adapted version of an existing theme, rewritten against this UI's own markup.
 - The emblem (`emblem.png`) is the brand mark for the header and the login screen. The favicon is the three-triangle mark from the emblem, redrawn as a simple SVG.
-- Role avatars show on every stage and gate, for example "Mimir proposes design v3". Until the API identifies the executing role, the code stage shows both possible roles, Thor and Loki. Roles without a matching stage or API surface (Odin, Saga, Brokkr, Heimdall and Fenrir) are not assigned to unrelated UI. Light and dark modes, and a high-contrast check in CI.
+- Role avatars show on every stage and gate, for example "Mimir proposes design v3". Until the API identifies the executing role, the code stage shows both possible roles, Thor and Loki. Light and dark modes, and a high-contrast check in CI.
 - Assets are small, optimized and embedded in the binary. Before bundling, confirm each avatar and emblem is owned or licensed for publication, and record the source in `assets/README.md`. Generated images are used only if their terms allow it. Assets carry neutral file names.
 - Themes are never able to hide approval controls or change their meaning: a test checks that gates stay visible and contrast stays above the accessibility minimum.
 
