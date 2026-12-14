@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"net"
 	"net/http"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -332,5 +335,156 @@ func TestServeCreatesTheDefaultTokenDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("data", "api-token")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// brokenDB returns a migrated database from which one table has been dropped, so a
+// command that touches it fails after the database opened fine.
+func brokenDB(t *testing.T, drop string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "d.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec("DROP TABLE " + drop); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestMainReportsAnErrorAndExits(t *testing.T) {
+	oldArgs, oldExit := os.Args, exit
+	t.Cleanup(func() { os.Args, exit = oldArgs, oldExit })
+	code := -1
+	exit = func(c int) { code = c }
+	os.Args = []string{"dispatch", "no-such-command"}
+	main()
+	if code != 1 {
+		t.Fatalf("exit code = %d", code)
+	}
+}
+
+func TestMainReturnsNormallyOnSuccess(t *testing.T) {
+	oldArgs, oldExit := os.Args, exit
+	t.Cleanup(func() { os.Args, exit = oldArgs, oldExit })
+	exit = func(int) { t.Fatal("exit must not be called on success") }
+	os.Args = []string{"dispatch", "status", "--db", filepath.Join(t.TempDir(), "d.db")}
+	main()
+}
+
+func TestFlagErrorsAreReported(t *testing.T) {
+	for _, args := range [][]string{{"status", "--bogus"}, {"try", "--bogus"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("%v: expected error", args)
+		}
+	}
+}
+
+func TestStatusReportsAFailureCountingTasks(t *testing.T) {
+	if err := run([]string{"status", "--db", brokenDB(t, "tasks")}, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestBackupReportsAnExistingDestination(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "b.db")
+	if err := os.WriteFile(dest, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"backup", "--db", filepath.Join(dir, "d.db"), dest}, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestServeStopsOnATerminationSignal(t *testing.T) {
+	dir := t.TempDir()
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run([]string{"serve", "--db", filepath.Join(dir, "d.db"), "--addr", "127.0.0.1:0", "--token-file", filepath.Join(dir, "token")}, out)
+	}()
+	for i := 0; i < 100 && !strings.Contains(out.String(), "listening on"); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server ignored SIGTERM")
+	}
+}
+
+func TestServeReportsAFailureStartingTheDefaultTokenDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("data", []byte("a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := serve(context.Background(), []string{"--addr", "127.0.0.1:0"}, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestServeReportsFailuresMarkingInterruptedWork(t *testing.T) {
+	for _, drop := range []string{"runs", "tasks"} {
+		args := []string{"--db", brokenDB(t, drop), "--addr", "127.0.0.1:0", "--token-file", filepath.Join(t.TempDir(), "token")}
+		if err := serve(context.Background(), args, &bytes.Buffer{}); err == nil {
+			t.Errorf("a missing %s table must stop the server", drop)
+		}
+	}
+}
+
+func TestTryReportsStartupFailures(t *testing.T) {
+	dir := t.TempDir()
+	if err := run([]string{"try", "--db", dir, "--title", "x"}, &bytes.Buffer{}); err == nil {
+		t.Error("a database path that is a directory must fail")
+	}
+	if err := run([]string{"try", "--db", brokenDB(t, "runs"), "--title", "x"}, &bytes.Buffer{}); err == nil {
+		t.Error("a database that cannot be recovered must fail")
+	}
+}
+
+func TestApproverShortensALongSummary(t *testing.T) {
+	var out bytes.Buffer
+	ask := askApprover(bufio.NewReader(strings.NewReader("yes\n")), &out)
+	ok, err := ask("design", strings.Repeat("x", summaryPreview*2))
+	if err != nil || !ok {
+		t.Fatalf("ok = %v, err = %v", ok, err)
+	}
+	if strings.Count(out.String(), "x") > summaryPreview {
+		t.Fatal("the summary was not shortened")
+	}
+}
+
+func TestServeReportsAFailurePurgingOldEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO events(kind, task_id, at) VALUES ('task.created', 't', '2020-01-01T00:00:00.000Z')`,
+		`CREATE TRIGGER refuse BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'injected'); END`,
+	} {
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	args := []string{"--db", path, "--addr", "127.0.0.1:0", "--token-file", filepath.Join(t.TempDir(), "token")}
+	if err := serve(context.Background(), args, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "injected") {
+		t.Fatalf("err = %v", err)
 	}
 }

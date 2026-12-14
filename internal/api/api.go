@@ -35,6 +35,9 @@ const (
 
 var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
 
+// randRead is a variable so a test can force the failure of the system random source.
+var randRead = rand.Read
+
 // Server serves the API over a pipeline.
 type Server struct {
 	pipe  *pipeline.Pipeline
@@ -308,7 +311,7 @@ func LoadOrCreateToken(path string) (string, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		buf := make([]byte, tokenBytes)
-		if _, err := rand.Read(buf); err != nil {
+		if _, err := randRead(buf); err != nil {
 			return "", err
 		}
 		token := hex.EncodeToString(buf)
@@ -316,11 +319,8 @@ func LoadOrCreateToken(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if _, err := f.WriteString(token); err != nil {
-			_ = f.Close()
-			return "", err
-		}
-		return token, f.Close()
+		_, writeErr := f.WriteString(token)
+		return token, errors.Join(writeErr, f.Close())
 	}
 	if err != nil {
 		return "", err

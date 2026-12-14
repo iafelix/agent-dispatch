@@ -37,6 +37,9 @@ const (
 
 var repoIDPattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
+// absPath is a variable so a test can force the failure that a deleted working directory causes.
+var absPath = filepath.Abs
+
 // codeAllowTools lets the code stage edit files and run the Go toolchain, nothing else.
 var codeAllowTools = []string{"write", "shell(go:*)", "shell(gofmt:*)", "shell(git status:*)", "shell(git diff:*)"}
 
@@ -86,78 +89,102 @@ type Report struct {
 
 // Run executes the task and stops at review with the worktree kept for the user.
 func Run(ctx context.Context, d Deps, req Request, approve Approver, w io.Writer) (Report, error) {
+	r := &run{ctx: ctx, d: d, req: req, approve: approve, w: w}
 	start := time.Now()
-	repoID, err := registerRepo(ctx, d.DB, req.RepoPath)
-	if err != nil {
-		return Report{}, err
+	steps := []func() error{
+		r.register,
+		r.createTask,
+		r.advance(pipeline.StateNew, pipeline.StateSized),
+		r.gate(pipeline.StageIntake, r.intakeOutput),
+		r.advance(pipeline.StateSized, pipeline.StatePlanned),
+		r.design,
+		r.gate(pipeline.StageDesign, func() string { return mustJSON(r.designOutput) }),
+		r.advance(pipeline.StatePlanned, pipeline.StateDesigned),
+		r.createWorktree,
+		r.advance(pipeline.StateDesigned, pipeline.StateRunning),
+		r.code,
+		r.advance(pipeline.StateRunning, pipeline.StateReviewing),
+		r.gate(pipeline.StageReview, r.reviewOutput),
 	}
-	taskID, err := d.Pipe.CreateTask(repoID, req.Title)
-	if err != nil {
-		return Report{}, err
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return r.rep, err
+		}
 	}
-	rep := Report{TaskID: taskID}
-	say(w, "task %s created for %s\n", taskID, repoID)
+	r.rep.Duration = time.Since(start)
+	var err error
+	r.rep.Totals, err = d.Runs.TaskTotals(r.rep.TaskID)
+	return r.rep, err
+}
 
-	if err := d.Pipe.Advance(taskID, pipeline.StateNew, pipeline.StateSized); err != nil {
-		return rep, err
-	}
-	if err := gate(d, approve, taskID, pipeline.StageIntake, mustJSON(map[string]string{"title": req.Title, "description": req.Description})); err != nil {
-		return rep, err
-	}
-	if err := d.Pipe.Advance(taskID, pipeline.StateSized, pipeline.StatePlanned); err != nil {
-		return rep, err
-	}
+// run holds the state of one Run, so each step is a method that returns its error directly.
+type run struct {
+	ctx          context.Context
+	d            Deps
+	req          Request
+	approve      Approver
+	w            io.Writer
+	repoID       string
+	designOutput Design
+	rep          Report
+}
 
-	design, err := runDesign(ctx, d, req, taskID, w)
-	if err != nil {
-		return rep, err
-	}
-	if err := gate(d, approve, taskID, pipeline.StageDesign, mustJSON(design)); err != nil {
-		return rep, err
-	}
-	if err := d.Pipe.Advance(taskID, pipeline.StatePlanned, pipeline.StateDesigned); err != nil {
-		return rep, err
-	}
+func (r *run) register() (err error) {
+	r.repoID, err = registerRepo(r.ctx, r.d.DB, r.req.RepoPath)
+	return err
+}
 
-	rep.Branch = "task/" + taskID
-	if rep.Worktree, err = d.WT.Create(ctx, req.RepoPath, taskID, rep.Branch, req.Base); err != nil {
-		return rep, err
-	}
-	say(w, "worktree %s on branch %s\n", rep.Worktree, rep.Branch)
-	if err := d.Pipe.Advance(taskID, pipeline.StateDesigned, pipeline.StateRunning); err != nil {
-		return rep, err
-	}
+func (r *run) createTask() (err error) {
+	r.rep.TaskID, err = r.d.Pipe.CreateTask(r.repoID, r.req.Title)
+	say(r.w, "task %s created for %s\n", r.rep.TaskID, r.repoID)
+	return err
+}
 
-	if err := runCode(ctx, d, req, taskID, design, &rep, w); err != nil {
-		return rep, err
-	}
-	if err := d.Pipe.Advance(taskID, pipeline.StateRunning, pipeline.StateReviewing); err != nil {
-		return rep, err
-	}
+func (r *run) advance(from, to pipeline.State) func() error {
+	return func() error { return r.d.Pipe.Advance(r.rep.TaskID, from, to) }
+}
 
-	summary := mustJSON(map[string]any{"files_changed": rep.Files, "verify_ok": rep.VerifyOK})
-	if err := gate(d, approve, taskID, pipeline.StageReview, summary); err != nil {
-		return rep, err
-	}
-	rep.Duration = time.Since(start)
-	rep.Totals, err = d.Runs.TaskTotals(taskID)
-	return rep, err
+func (r *run) intakeOutput() string {
+	return mustJSON(map[string]string{"title": r.req.Title, "description": r.req.Description})
+}
+
+func (r *run) reviewOutput() string {
+	return mustJSON(map[string]any{"files_changed": r.rep.Files, "verify_ok": r.rep.VerifyOK})
+}
+
+func (r *run) design() (err error) {
+	r.designOutput, err = runDesign(r.ctx, r.d, r.req, r.rep.TaskID, r.w)
+	return err
+}
+
+func (r *run) createWorktree() (err error) {
+	r.rep.Branch = "task/" + r.rep.TaskID
+	r.rep.Worktree, err = r.d.WT.Create(r.ctx, r.req.RepoPath, r.rep.TaskID, r.rep.Branch, r.req.Base)
+	say(r.w, "worktree %s on branch %s\n", r.rep.Worktree, r.rep.Branch)
+	return err
+}
+
+func (r *run) code() error {
+	return runCode(r.ctx, r.d, r.req, r.rep.TaskID, r.designOutput, &r.rep, r.w)
 }
 
 // gate stores a stage version, asks the human, and pins the approval to that version.
-func gate(d Deps, approve Approver, taskID string, stage pipeline.Stage, output string) error {
-	version, err := d.Pipe.AddVersion(taskID, stage, output)
-	if err != nil {
-		return err
+func (r *run) gate(stage pipeline.Stage, output func() string) func() error {
+	return func() error {
+		out := output()
+		version, err := r.d.Pipe.AddVersion(r.rep.TaskID, stage, out)
+		if err != nil {
+			return err
+		}
+		ok, err := r.approve(string(stage), out)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrRejected, stage)
+		}
+		return r.d.Pipe.Approve(r.rep.TaskID, stage, version, approver)
 	}
-	ok, err := approve(string(stage), output)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("%w: %s", ErrRejected, stage)
-	}
-	return d.Pipe.Approve(taskID, stage, version, approver)
 }
 
 func runDesign(ctx context.Context, d Deps, req Request, taskID string, w io.Writer) (Design, error) {
@@ -244,12 +271,12 @@ func ParseDesign(answer string) (Design, error) {
 }
 
 func registerRepo(ctx context.Context, db *sql.DB, path string) (string, error) {
-	if out, err := exec.CommandContext(ctx, "git", "-C", path, "rev-parse", "--show-toplevel").CombinedOutput(); err != nil {
-		return "", fmt.Errorf("flow: %s is not a git repository: %s", path, strings.TrimSpace(string(out)))
-	}
-	abs, err := filepath.Abs(path)
+	abs, err := absPath(path)
 	if err != nil {
 		return "", err
+	}
+	if out, err := exec.CommandContext(ctx, "git", "-C", abs, "rev-parse", "--show-toplevel").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("flow: %s is not a git repository: %s", path, strings.TrimSpace(string(out)))
 	}
 	id := repoIDPattern.ReplaceAllString(filepath.Base(abs), "-")
 	_, err = db.ExecContext(ctx, `INSERT INTO repos(id, name) VALUES (?, ?) ON CONFLICT(id) DO NOTHING`, id, id)
@@ -270,10 +297,8 @@ func codePrompt(req Request, d Design) string {
 }
 
 func mustJSON(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "{}"
-	}
+	// The values are plain strings, lists and booleans, which always marshal.
+	b, _ := json.Marshal(v)
 	return string(b)
 }
 

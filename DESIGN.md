@@ -242,8 +242,9 @@ Tests
 - The race detector runs in CI. Tests that touch the data directory set an isolated cache path, so a test never writes next to the live app.
 
 Coverage
-- CI fails below 90% total Go coverage, with the threshold in one place. New code is held to a higher bar: 95% on new lines and branches once a Sonar quality gate is wired in. Gaps are found by intersecting the coverage profile with the diff.
-- The threshold is never lowered and files are never excluded just to pass. Wiring that cannot be unit tested, such as the bootstrap file, may stay uncovered if the total still passes.
+- CI and the local pre-push hook fail below 100% total Go coverage, with the threshold in `ci.yml` and `lefthook.yml`. A branch that a test cannot reach is a design smell: restructure it (for example one error check for a whole sequence, or a variable seam for a failure the system never produces) instead of excluding it.
+- The threshold is never lowered and files are never excluded just to pass. Even `main` and the signal handling are covered, through an exit seam and a signal sent to the test process.
+- Failure paths are tested by injecting the failure: a closed database, a trigger that refuses one statement so earlier steps in a transaction have succeeded, a renamed table, a variable swapped for a failing function. A test must check the behavior (the error surfaces, the transaction rolls back), not only execute the line.
 
 Documentation
 - `README.md`: what it is, quickstart, prerequisites and a `doctor` command that checks the CLIs, the database and the port, printing the fix for every failure.

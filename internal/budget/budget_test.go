@@ -135,3 +135,28 @@ func TestCheckReportsStoreFailure(t *testing.T) {
 		t.Fatal("expected an error from a closed database")
 	}
 }
+
+func TestCheckReportsFailuresReadingTotalsAndTheDay(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	g := New(runs.New(st.DB), Limits{MaxNanoAIUPerDay: 1})
+
+	// Totals fail when the runs table is gone.
+	if _, err := st.DB.Exec(`ALTER TABLE runs RENAME TO runs_old`); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check("t", time.Now()); err == nil {
+		t.Fatal("expected a totals failure")
+	}
+
+	// The daily sum fails when the view lacks the started_at column.
+	if _, err := st.DB.Exec(`CREATE VIEW runs AS SELECT task_id, input_tokens, output_tokens, nano_aiu FROM runs_old`); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Check("t", time.Now()); err == nil {
+		t.Fatal("expected a daily sum failure")
+	}
+}

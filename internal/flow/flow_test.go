@@ -311,3 +311,63 @@ func TestRunReportsAFailingGateStore(t *testing.T) {
 		t.Fatal("expected an error from a closed database")
 	}
 }
+
+func TestRunReportsAFailureStoringAGateVersion(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	if _, err := e.db.Exec(`CREATE TRIGGER refuse BEFORE INSERT ON stage_versions BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); err == nil || !strings.Contains(err.Error(), "injected") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunStopsWhileTheSchedulerIsPaused(t *testing.T) {
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	if err := e.deps.Runs.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); !errors.Is(err, budget.ErrPaused) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunReportsAWorktreeThatStopsBeingOne(t *testing.T) {
+	agent := fakeAgent(t, goodDesign)
+	wrapper := filepath.Join(t.TempDir(), "copilot")
+	script := "#!/bin/sh\n" + agent + " \"$@\"\ncase \"$2\" in *\"STAGE: code\"*) rm -f .git;; esac\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, wrapper, budget.Limits{}, []string{"true"})
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); err == nil {
+		t.Fatal("expected an error when the worktree can no longer be inspected")
+	}
+}
+
+func TestVerifyReportsACommandThatCannotRun(t *testing.T) {
+	ok, out := verify(context.Background(), []string{"true"}, t.TempDir(), 0)
+	if ok || !strings.Contains(out, "timeout") {
+		t.Fatalf("ok = %v, out = %q", ok, out)
+	}
+}
+
+func TestParseDesignRejectsBrokenJSON(t *testing.T) {
+	if _, err := ParseDesign("{oops}"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestRegisterRepoReportsAnUnresolvablePath(t *testing.T) {
+	old := absPath
+	absPath = func(string) (string, error) { return "", errors.New("no working directory") }
+	t.Cleanup(func() { absPath = old })
+	e := newEnv(t, fakeAgent(t, goodDesign), budget.Limits{}, []string{"true"})
+	var stages []string
+	if _, err := Run(context.Background(), e.deps, e.request(), approveAll(&stages), io.Discard); err == nil {
+		t.Fatal("expected error")
+	}
+}
