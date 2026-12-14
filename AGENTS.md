@@ -59,6 +59,8 @@ golangci-lint run ./...
 go test ./...
 ```
 
+`lefthook run pre-push --force` runs every check CI runs, including the secret, dependency and static scans. Run it before you push; the installed pre-push hook does the same.
+
 For `web/`, run the package's lint, typecheck, test and build scripts. Never claim done without evidence: run the commands and report the result. If a step was skipped, say so.
 
 ## Definition of done

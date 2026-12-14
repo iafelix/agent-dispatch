@@ -1,0 +1,70 @@
+# Runs the same checks as .github/workflows/ci.yml before every push, so a red CI
+# is found locally. Install the hook once per clone with: lefthook install
+# Keep each job in step with its CI counterpart; the CI step is named in the comment.
+pre-push:
+  parallel: true
+  jobs:
+    # CI: Go checks / Module drift
+    - name: go-mod-tidy
+      run: go mod tidy -diff
+
+    # CI: Go checks / Format
+    - name: gofmt
+      run: |
+        out=$(gofmt -l .)
+        test -z "$out" || { echo "gofmt needed on:"; echo "$out"; exit 1; }
+
+    # CI: Go checks / Vet
+    - name: go-vet
+      run: go vet ./...
+
+    # CI: Go checks / Lint
+    - name: golangci-lint
+      run: golangci-lint run ./...
+
+    # CI: Go checks / Test with race detector and coverage, Coverage gate
+    - name: go-test-coverage
+      env:
+        COVERAGE_MIN: "80"
+      run: |
+        go test -race -covermode=atomic -coverprofile=coverage.out ./... || exit 1
+        total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%","",$3); print $3}')
+        echo "total coverage: ${total}% (minimum ${COVERAGE_MIN}%)"
+        awk -v t="$total" -v m="$COVERAGE_MIN" 'BEGIN { exit !(t+0 >= m+0) }'
+
+    # CI: Go checks / Reachable vulnerabilities
+    - name: govulncheck
+      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+    # CI: Web checks (skipped until web/package.json exists, as in CI)
+    - name: web
+      run: |
+        test -f web/package.json || { echo "no web package yet"; exit 0; }
+        cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+
+    # CI: Secret scan / Gitleaks. Scans the history of HEAD, not stale local refs.
+    - name: gitleaks
+      run: |
+        command -v gitleaks >/dev/null || { echo "gitleaks is not installed (brew install gitleaks)"; exit 1; }
+        gitleaks git . --no-banner --redact --log-opts="HEAD"
+
+    # CI: Secret scan / Private paths must never be tracked, Work identity must never appear
+    - name: private-paths-and-identity
+      run: |
+        out=$(git ls-files -- ':(glob)**/handoff/**' ':(glob)**/.omc/**') && test -z "$out" || { echo "private paths are tracked: $out"; exit 1; }
+        out=$(git log HEAD --no-renames --diff-filter=A --name-only --format= -- ':(glob)**/handoff/**' ':(glob)**/.omc/**') && test -z "$out" || { echo "private paths were committed: $out"; exit 1; }
+        pattern='kyn[d]ryl'
+        if git log HEAD --format='%an%n%ae%n%cn%n%ce%n%B' | grep -i -q "$pattern"; then echo "work identity found in commit metadata"; exit 1; fi
+        if git grep -i -q "$pattern" -- . ':!.github/workflows/ci.yml' ':!lefthook.yml'; then echo "work identity found in tracked files"; exit 1; fi
+
+    # CI: Dependency scan / Trivy
+    - name: trivy
+      run: |
+        command -v trivy >/dev/null || { echo "trivy is not installed (brew install trivy)"; exit 1; }
+        trivy fs --scanners vuln,misconfig --exit-code 1 --ignore-unfixed .
+
+    # CI: Static analysis / Semgrep
+    - name: semgrep
+      run: |
+        command -v semgrep >/dev/null || { echo "semgrep is not installed (brew install semgrep)"; exit 1; }
+        semgrep scan --config=p/golang --config=p/secrets --config=p/typescript --metrics=off --severity=ERROR --error
