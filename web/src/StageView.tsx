@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { type Api, type Stage, type VersionRow } from './api'
+import { CodeChanges } from './CodeChanges'
 import { DiffView } from './DiffView'
 import { RoleBadge } from './RoleBadge'
 import { useLoad } from './useLoad'
@@ -80,6 +81,12 @@ export function StageView({ api, taskId, stage, version, refreshKey, onChanged }
         {row.edited_by && <li>Edited by {row.edited_by}</li>}
       </ul>
       {error !== null && <p role="alert" className="error">{error}</p>}
+      {stage === 'code' && detail.data?.task.branch !== undefined && (
+        <section aria-label="Code changes">
+          <h3>Code changes</h3>
+          <CodeChanges api={api} taskId={taskId} refreshKey={refreshKey} />
+        </section>
+      )}
       {diff.data !== null && (
         <>
           <p className="hint">
