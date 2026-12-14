@@ -224,7 +224,7 @@ Adopted from two reference projects: a Go and SQLite review daemon (strict invar
 Still to add when there is code to protect:
 
 - Branch protection on `main`: required status checks, required review, signed commits, no force push, no deletion.
-- The release workflow still needs to derive the version and notes from conventional commits, with `Release-As:` and `Important:` trailers. Tag releases already include signed binaries, SPDX SBOMs and checksums.
+- The tag release workflow derives semantic versions and notes from conventional commits, supports `Release-As:` and `Important:` trailers, and publishes signed binaries, SPDX SBOMs and checksums.
 - A CI job that runs the suite under a strict git configuration, since the app drives git worktrees.
 - Per-user cache isolation for tests, so a test never touches the live data directory.
 - A pull request body check in CI that enforces the template sections.

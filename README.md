@@ -38,7 +38,7 @@ To run everything CI runs before you push, install the hook once with `lefthook 
 
 ## Releases
 
-Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds the UI, cross-compiles static binaries for Linux and macOS (amd64 and arm64) with the tag as the version, creates an SPDX 2.3 SBOM for each binary, and publishes the binaries, SBOMs, `SHA256SUMS`, and Sigstore signature bundles as a GitHub release. `dispatch version` prints the embedded version; a local build prints `dev`.
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. Before publishing, the workflow derives the expected version from conventional commits since the prior tag and verifies the pushed tag. `feat` bumps minor, `fix`/`perf` bump patch, and breaking changes bump major; a `Release-As: vX.Y.Z` commit trailer explicitly overrides the calculation. `Important: <text>` trailers appear in a separate release-notes section. The workflow builds the UI, cross-compiles static binaries for Linux and macOS (amd64 and arm64) with the tag as the version, creates an SPDX 2.3 SBOM for each binary, and publishes the binaries, SBOMs, `SHA256SUMS`, and Sigstore signature bundles as a GitHub release. `dispatch version` prints the embedded version; a local build prints `dev`.
 
 Verify a downloaded binary and its SBOM with Cosign, using the matching `.sigstore.json` bundle:
 
