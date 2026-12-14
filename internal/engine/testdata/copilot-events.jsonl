@@ -1,0 +1,3 @@
+{"type":"session.start","data":{}}
+{"type":"assistant.message","data":{"content":"ok"}}
+{"type":"result","timestamp":"2026-12-14T15:48:52.992Z","sessionId":"session-1","exitCode":0,"usage":{"premiumRequests":1,"totalApiDurationMs":1421,"sessionDurationMs":9754}}
