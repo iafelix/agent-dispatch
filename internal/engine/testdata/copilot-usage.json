@@ -1,0 +1,20 @@
+{
+  "totalPremiumRequestCost": 1,
+  "totalUserRequests": 1,
+  "totalNanoAiu": 153461000,
+  "aiCreditsStatus": "complete",
+  "totalApiDurationMs": 1421,
+  "modelMetrics": {
+    "example-model": {
+      "requests": {"count": 1, "cost": 1},
+      "usage": {
+        "inputTokens": 17459,
+        "outputTokens": 20,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 17456,
+        "reasoningTokens": 13
+      },
+      "totalNanoAiu": 153461000
+    }
+  }
+}
