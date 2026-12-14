@@ -17,7 +17,8 @@ const keepPlaceholder = (): Plugin => ({
 
 export default defineConfig({
   plugins: [react(), keepPlaceholder()],
-  build: { outDir: '../internal/webui/dist', emptyOutDir: true },
+  // The CSP allows no data: images, so assets must stay files.
+  build: { assetsInlineLimit: 0, outDir: '../internal/webui/dist', emptyOutDir: true },
   server: { proxy: { '/api': { target: apiTarget, changeOrigin: true } } },
   test: {
     environment: 'jsdom',

@@ -35,3 +35,17 @@ main { padding: 1rem 1.5rem; }
 .patch-hunk { color: var(--ad-info); }
 .patch-add { background: rgb(52 211 153 / 14%); }
 .patch-del { background: rgb(248 113 113 / 14%); }
+
+.avatar, .emblem { border-radius: 50%; vertical-align: middle; object-fit: cover; }
+.avatar { border: 2px solid var(--ad-border); }
+h1 { display: flex; align-items: center; gap: 0.5rem; }
+.avatar.role-odin { border-color: var(--ad-odin); }
+.avatar.role-mimir { border-color: var(--ad-mimir); }
+.avatar.role-thor { border-color: var(--ad-thor); }
+.avatar.role-loki { border-color: var(--ad-loki); }
+.avatar.role-tyr { border-color: var(--ad-tyr); }
+.avatar.role-heimdall { border-color: var(--ad-heimdall); }
+.avatar.role-saga { border-color: var(--ad-saga); }
+.avatar.role-fenrir { border-color: var(--ad-fenrir); }
+.avatar.role-brokkr { border-color: var(--ad-brokkr); }
+.avatar.role-freya { border-color: var(--ad-freya); }

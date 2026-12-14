@@ -6,6 +6,7 @@ import { TaskDetail } from './TaskDetail'
 import { TaskList } from './TaskList'
 import { TokenGate } from './TokenGate'
 import { useEvents } from './useEvents'
+import emblem from '../themes/norse/emblem.png'
 
 export const TOKEN_KEY = 'agent-dispatch-token'
 
@@ -52,7 +53,7 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
   return (
     <div className="shell">
       <header>
-        <h1>agent-dispatch</h1>
+        <h1><img className="emblem" src={emblem} alt="" width={28} height={28} /> agent-dispatch</h1>
         <nav aria-label="Sections">
           <button type="button" aria-pressed={tab === 'approvals'} onClick={() => setTab('approvals')}>Approvals</button>
           <button type="button" aria-pressed={tab === 'tasks'} onClick={() => setTab('tasks')}>Tasks</button>
