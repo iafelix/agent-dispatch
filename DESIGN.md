@@ -1,0 +1,42 @@
+# agent-dispatch design
+
+A lean Go service with a React UI that runs AI agent tasks in parallel, tracks them, and keeps the deterministic work out of the model to save tokens.
+
+## Goals
+
+- Parallel tasks without losing track.
+- Low cost: Go does polling, state, scheduling, retries, worktrees and gates. Tokens go only to agent work.
+- Persistence: all state in SQLite and in the trackers, so any run can resume.
+
+## Non-goals
+
+- A general agent framework.
+- A custom issue tracker. ADO, GitHub and GitLab remain the source of truth.
+
+## Architecture
+
+- `cmd/dispatch`: single static binary with an embedded React UI.
+- `internal/store`: SQLite. Tables: tasks, runs, events, costs.
+- `internal/engine`: runs an agent CLI headless (`copilot`, `claude`, `codex`) with a role prompt, model and skills. Records request, response and exit code per attempt.
+- `internal/worktree`: creates a worktree and branch per task, removes both after merge.
+- `internal/gates`: review, CI, Sonar and "never act on ADO Features", enforced in code.
+- `internal/sync`: `gh`, `az` and `glab` write the tracker comment and card state.
+- `internal/scheduler`: worker pool with a global concurrency and cost limit, retries and crash recovery.
+- `web/`: React board with live logs, cost per task and approve/retry actions.
+
+## Task lifecycle
+
+`new` -> `ready` -> `running` -> `reviewing` -> `merged` -> `cleaned`, with `failed` and `blocked` as side states.
+
+## Milestones
+
+1. Skeleton: store, `task-start`, `status` CLI.
+2. Engine runner and worktree lifecycle.
+3. Gates and tracker sync.
+4. Scheduler with limits and recovery.
+5. React board.
+
+## Open questions
+
+- Role-based agents or one agent per task.
+- How much of the review pass runs as a separate model.
