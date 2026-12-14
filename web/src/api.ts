@@ -7,6 +7,34 @@ export interface TaskRow {
   state: string
   created_at: string
   branch?: string
+  managed?: boolean
+}
+
+export interface Repository {
+  id: string
+  name: string
+  path: string
+  base: string
+  model: string
+  verify: string[]
+  local_runs: boolean
+}
+
+export interface TaskInput {
+  repo_id: string
+  title: string
+  description: string
+  model: string
+}
+
+export interface TaskPreview {
+  input: TaskInput
+  repository: Repository
+}
+
+export interface TaskExecution {
+  execution: { status: string; stage: string; error: string }
+  totals: { runs: number; tokens: number; nano_aiu: number; estimated: boolean }
 }
 
 export interface VersionRow {
@@ -83,6 +111,13 @@ export function createApi(token: string, fetchFn: FetchFn = (input, init) => fet
     `/api/tasks/${enc(taskId)}/stages/${enc(stage)}/versions/${v}`
 
   return {
+    repositories: () => request<Repository[]>('GET', '/api/repos'),
+    saveRepository: (repo: Repository) =>
+      request<Repository>(repo.id === '' ? 'POST' : 'PUT', repo.id === '' ? '/api/repos' : `/api/repos/${enc(repo.id)}`, repo),
+    previewTask: (input: TaskInput) => request<TaskPreview>('POST', '/api/tasks/preview', input),
+    createTask: (input: TaskInput) => request<{ id: string }>('POST', '/api/tasks', input),
+    execution: (id: string) => request<TaskExecution>('GET', `/api/tasks/${enc(id)}/execution`),
+    retryTask: (id: string) => request<unknown>('POST', `/api/tasks/${enc(id)}/retry`),
     tasks: () => request<TaskRow[]>('GET', '/api/tasks'),
     task: (id: string) => request<TaskDetail>('GET', `/api/tasks/${enc(id)}`),
     approvals: () => request<VersionRow[]>('GET', '/api/approvals'),

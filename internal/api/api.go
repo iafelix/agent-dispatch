@@ -23,6 +23,7 @@ import (
 
 	"github.com/iafelix/agent-dispatch/internal/diff"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
+	"github.com/iafelix/agent-dispatch/internal/store"
 	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
 
@@ -52,6 +53,8 @@ type Differ interface {
 type Server struct {
 	pipe  *pipeline.Pipeline
 	token string
+	// LocalStore enables explicit repository registration and local task execution.
+	LocalStore *store.Store
 	// Worktrees produces the code diff of a task. When nil, task diffs are not available.
 	Worktrees Differ
 	// UI is the built web UI. When nil, nothing is served outside /api.
@@ -71,6 +74,13 @@ func New(p *pipeline.Pipeline, token string) *Server {
 func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/tasks", s.listTasks)
+	api.HandleFunc("POST /api/tasks/preview", s.previewTask)
+	api.HandleFunc("POST /api/tasks", s.createTask)
+	api.HandleFunc("GET /api/repos", s.listRepositories)
+	api.HandleFunc("POST /api/repos", s.saveRepository)
+	api.HandleFunc("PUT /api/repos/{id}", s.saveRepository)
+	api.HandleFunc("GET /api/tasks/{id}/execution", s.taskExecution)
+	api.HandleFunc("POST /api/tasks/{id}/retry", s.retryTask)
 	api.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	api.HandleFunc("GET /api/approvals", s.listApprovals)
 	api.HandleFunc("GET /api/tasks/{id}/diff", s.taskDiff)
@@ -335,6 +345,8 @@ func finish(w http.ResponseWriter, err error, ok any) {
 		fail(w, http.StatusConflict, "the revision cap is reached; edit the output by hand")
 	case errors.Is(err, pipeline.ErrConflict):
 		fail(w, http.StatusConflict, "the version is not the latest or does not exist")
+	case errors.Is(err, pipeline.ErrExecuting):
+		fail(w, http.StatusConflict, "a stage is executing; wait for it to finish before changing approvals or outputs")
 	case errors.Is(err, pipeline.ErrNotFound):
 		fail(w, http.StatusNotFound, "not found")
 	case errors.Is(err, diff.ErrTooLarge):

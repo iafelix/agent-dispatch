@@ -38,9 +38,10 @@ type Usage struct {
 
 // Totals sums a task's finished and running runs.
 type Totals struct {
-	Runs    int
-	Tokens  int64
-	NanoAIU int64
+	Runs      int   `json:"runs"`
+	Tokens    int64 `json:"tokens"`
+	NanoAIU   int64 `json:"nano_aiu"`
+	Estimated bool  `json:"estimated"`
 }
 
 // Runs stores run records.
@@ -103,8 +104,8 @@ func (r *Runs) MarkInterrupted() (int64, error) {
 func (r *Runs) TaskTotals(taskID string) (Totals, error) {
 	var t Totals
 	err := r.db.QueryRow(
-		`SELECT COUNT(*), COALESCE(SUM(input_tokens + output_tokens), 0), COALESCE(SUM(nano_aiu), 0)
-		 FROM runs WHERE task_id = ?`, taskID).Scan(&t.Runs, &t.Tokens, &t.NanoAIU)
+		`SELECT COUNT(*), COALESCE(SUM(input_tokens + output_tokens), 0), COALESCE(SUM(nano_aiu), 0), COALESCE(MAX(estimated),0)
+		 FROM runs WHERE task_id = ?`, taskID).Scan(&t.Runs, &t.Tokens, &t.NanoAIU, &t.Estimated)
 	return t, err
 }
 

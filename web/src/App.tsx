@@ -4,13 +4,14 @@ import { Inbox } from './Inbox'
 import { StageView } from './StageView'
 import { TaskDetail } from './TaskDetail'
 import { TaskList } from './TaskList'
+import { NewTask } from './NewTask'
 import { TokenGate } from './TokenGate'
 import { useEvents } from './useEvents'
 import emblem from '../themes/norse/emblem.png'
 
 export const TOKEN_KEY = 'agent-dispatch-token'
 
-type Tab = 'approvals' | 'tasks'
+type Tab = 'approvals' | 'tasks' | 'new'
 
 interface Selection {
   taskId: string
@@ -57,19 +58,21 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
         <nav aria-label="Sections">
           <button type="button" aria-pressed={tab === 'approvals'} onClick={() => setTab('approvals')}>Approvals</button>
           <button type="button" aria-pressed={tab === 'tasks'} onClick={() => setTab('tasks')}>Tasks</button>
+          <button type="button" aria-pressed={tab === 'new'} onClick={() => setTab('new')}>New task</button>
         </nav>
         <button type="button" onClick={onSignOut}>Sign out</button>
       </header>
       <aside>
-        {tab === 'approvals' ? (
+        {tab === 'new' ? <p className="hint">Register a checkout, preview a local task, then approve each stage.</p> : tab === 'approvals' ? (
           <Inbox api={api} refreshKey={refreshKey} onSelect={(taskId, stage, version) => setSelection({ taskId, stage, version })} />
         ) : (
           <TaskList api={api} refreshKey={refreshKey} onSelect={(taskId) => setSelection({ taskId })} />
         )}
       </aside>
       <main>
-        {selection === null && <p className="empty">Select an item.</p>}
-        {selection !== null && selection.stage === undefined && (
+        {tab === 'new' && <NewTask api={api} refreshKey={refreshKey} onChanged={refresh} onCreated={(taskId) => { setTab('tasks'); setSelection({ taskId }); refresh() }} />}
+        {tab !== 'new' && selection === null && <p className="empty">Select an item.</p>}
+        {tab !== 'new' && selection !== null && selection.stage === undefined && (
           <TaskDetail
             api={api}
             taskId={selection.taskId}
@@ -77,7 +80,7 @@ function Shell({ token, onSignOut }: { token: string; onSignOut: () => void }) {
             onSelect={(stage, version) => setSelection({ taskId: selection.taskId, stage, version })}
           />
         )}
-        {selection?.stage !== undefined && selection.version !== undefined && (
+        {tab !== 'new' && selection?.stage !== undefined && selection.version !== undefined && (
           <StageView
             api={api}
             taskId={selection.taskId}

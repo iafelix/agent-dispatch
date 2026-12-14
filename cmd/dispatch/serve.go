@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/api"
+	"github.com/iafelix/agent-dispatch/internal/budget"
+	"github.com/iafelix/agent-dispatch/internal/flow"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/runs"
+	"github.com/iafelix/agent-dispatch/internal/scheduler"
 	"github.com/iafelix/agent-dispatch/internal/webui"
 	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
@@ -27,6 +30,8 @@ const (
 	shutdownGraceDelay = 5 * time.Second
 	eventRetention     = 7 * 24 * time.Hour
 )
+
+var runLocalWorker = (*flow.Service).Run
 
 // serve runs the local HTTP API until the context ends.
 func serve(ctx context.Context, args []string, out io.Writer) error {
@@ -74,14 +79,19 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	if _, err := pipe.PurgeEvents(eventRetention); err != nil {
 		return err
 	}
+	if err := s.RecoverRequests(); err != nil {
+		return err
+	}
 
 	ln, err := listenTCP("tcp", *addr)
 	if err != nil {
 		return err
 	}
 	server := api.New(pipe, token)
+	server.LocalStore = s
 	server.UI = webui.FS()
-	server.Worktrees = worktree.New(*wtRoot)
+	manager := worktree.New(*wtRoot)
+	server.Worktrees = manager
 	srv := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -90,6 +100,23 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(out, "listening on http://%s\ntoken file: %s (send it as a bearer token)\n", ln.Addr(), filepath.Clean(*tokenFile))
 
+	ctx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	defer stopWorker()
+	records := runs.New(s.DB)
+	worker := flow.Service{Store: s, Deps: flow.Deps{
+		DB: s.DB, Pipe: pipe, Runs: records, WT: manager,
+		Sched: scheduler.New(scheduler.Config{Command: "copilot", Workers: 1}, records, budget.New(records, budget.Limits{MaxRunsPerTask: defaultMaxRuns}), pipe),
+	}}
+	workerResult := make(chan error, 1)
+	go func() {
+		err := runLocalWorker(&worker, workerCtx, out)
+		workerResult <- err
+		if err != nil {
+			stopServing()
+		}
+	}()
 	// Shutdown runs when the context ends; Serve then returns ErrServerClosed and the
 	// result of the shutdown is the result of the command.
 	stopWatching := make(chan struct{})
@@ -108,7 +135,8 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		err = <-shutdownResult
 	}
-	return err
+	stopWorker()
+	return errors.Join(err, <-workerResult)
 }
 
 func updateBeforeServe(ctx context.Context, out io.Writer) error {

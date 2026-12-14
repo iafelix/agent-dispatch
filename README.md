@@ -38,6 +38,19 @@ Open the address, paste the token from `data/api-token` once (it stays in that t
 
 For development, run `go run ./cmd/dispatch serve` and `cd web && npm run dev`, then open http://localhost:5173. The dev server forwards `/api` to the server.
 
+## Run a local task through the UI
+
+1. Start with `./start.sh`, open the printed address, and authenticate with the local API token.
+2. Open **New task → Manage repositories**. Register an existing checkout with its absolute path, local base branch, optional default model, and verification arguments as a JSON array (for example `["go","test","./..."]`). Preview and confirm the registration. Nothing is discovered or enabled automatically.
+3. Registrations start observe-only. Explicitly select **Enable local agent runs**, preview, and confirm to allow approved tasks to edit their own worktrees. Tracker writes remain disabled.
+4. Select the registration, enter a task title and description, optionally override its model, and preview before choosing **Create local task**. Creation persists an intake gate; it does not start an agent.
+5. Approve intake in **Approvals** to run Mimir's design with the Copilot CLI. Inspect or edit the design, then approve that exact version to run code in an isolated task worktree.
+6. Inspect **Code changes**, the verification summary, and the run/token/AI-credit totals in the task view. Execution stops at the review gate; it never pushes, opens a PR, merges, or writes to a tracker.
+
+Repository controls remain editable in the UI, except while one of their tasks is running. Approvals and stage outputs also cannot change during an active stage, so its approved inputs stay pinned. Requesting design changes or editing intake triggers a new design only after fresh intake approval. Ordinary failures are displayed on the task; **Retry stage** is an explicit action and reuses any recorded worktree. After interrupted execution, inspect that worktree before retrying. Disabling a registration blocks new stages.
+
+Go polls persisted work without spending agent tokens while approvals are pending. It runs one local stage at a time, with the existing ten-run task cap and design/code timeouts. Verification arguments execute directly, never through a shell. Reported usage is shown separately from estimated fallback usage. The review output in this first local workflow is a deterministic verification summary, not an independent AI review.
+
 ## Check your changes
 
 ```bash

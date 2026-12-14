@@ -3,6 +3,7 @@ package budget
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,10 +154,10 @@ func TestCheckReportsFailuresReadingTotalsAndTheDay(t *testing.T) {
 	}
 
 	// The daily sum fails when the view lacks the started_at column.
-	if _, err := st.DB.Exec(`CREATE VIEW runs AS SELECT task_id, input_tokens, output_tokens, nano_aiu FROM runs_old`); err != nil {
+	if _, err := st.DB.Exec(`CREATE VIEW runs AS SELECT task_id, input_tokens, output_tokens, nano_aiu, estimated FROM runs_old`); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Check("t", time.Now()); err == nil {
-		t.Fatal("expected a daily sum failure")
+	if err := g.Check("t", time.Now()); err == nil || !strings.Contains(err.Error(), "started_at") {
+		t.Fatalf("expected a daily sum failure, got %v", err)
 	}
 }
