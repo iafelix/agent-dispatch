@@ -50,6 +50,7 @@ var (
 		return err
 	}
 	releaseVersionPattern = regexp.MustCompile(releaseVersionRegex)
+	currentVersionPattern = regexp.MustCompile(strings.TrimSuffix(releaseVersionRegex, "$") + `(\+source\.[0-9a-f]{7,64})?$`)
 )
 
 type config struct {
@@ -104,9 +105,11 @@ func checkAndUpdate(ctx context.Context, cfg config) (string, bool, error) {
 	if cfg.token == "" {
 		return "", false, errors.New("GitHub token is unavailable")
 	}
-	if !releaseVersionPattern.MatchString(cfg.currentVersion) {
+	if !currentVersionPattern.MatchString(cfg.currentVersion) {
 		return "", false, fmt.Errorf("invalid current release version %q", cfg.currentVersion)
 	}
+	// A source snapshot may take a newer release, never its own baseline or an older one.
+	cfg.currentVersion = strings.SplitN(cfg.currentVersion, "+", 2)[0]
 	if cfg.apiBaseURL == "" {
 		cfg.apiBaseURL = githubAPIBaseURL
 	}

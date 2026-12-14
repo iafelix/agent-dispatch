@@ -6,6 +6,10 @@
 /coverage.out
 coverage/
 
+# Python test caches
+__pycache__/
+*.py[cod]
+
 # Local data: database, worktrees, caches and run logs
 /data/
 /worktrees/

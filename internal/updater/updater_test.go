@@ -153,6 +153,57 @@ func TestCheckAndUpdateDoesNotDownloadWhenAlreadyCurrent(t *testing.T) {
 	}
 }
 
+func TestSourceBuildUpdatesOnlyPastItsReleaseBaseline(t *testing.T) {
+	for _, tt := range []struct {
+		current string
+		latest  string
+		update  bool
+	}{
+		{"v0.0.0+source.abcdef123456", "v0.1.0", true},
+		{"v1.2.0+source.abcdef123456", "v1.3.0", true},
+		{"v1.2.0+source.abcdef123456", "v1.2.0", false},
+		{"v1.2.0+source.abcdef123456", "v1.1.0", false},
+	} {
+		t.Run(tt.current+"/"+tt.latest, func(t *testing.T) {
+			server := releaseServer(t, tt.latest, []byte("signed release"), []byte("bundle"))
+			defer server.Close()
+			path := filepath.Join(t.TempDir(), "dispatch")
+			if err := os.WriteFile(path, []byte("source build"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			verified := false
+			_, updated, err := checkAndUpdate(context.Background(), config{
+				currentVersion: tt.current,
+				executablePath: path,
+				apiBaseURL:     server.URL,
+				httpClient:     server.Client(),
+				token:          "test-token",
+				verify: func(_ context.Context, _, _ []byte, tag string) error {
+					verified = true
+					if tag != tt.latest {
+						t.Errorf("verified tag = %q, want %q", tag, tt.latest)
+					}
+					return nil
+				},
+			})
+			if err != nil || updated != tt.update || verified != tt.update {
+				t.Fatalf("updated=%v verified=%v err=%v, want update=%v", updated, verified, err, tt.update)
+			}
+			binary, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "source build"
+			if tt.update {
+				want = "signed release"
+			}
+			if string(binary) != want {
+				t.Fatalf("binary = %q, want %q", binary, want)
+			}
+		})
+	}
+}
+
 func TestCheckAndUpdateRejectsInvalidReleaseVersion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"tag_name":"nightly"}`)
@@ -295,8 +346,10 @@ func TestCheckAndUpdateReportsReleaseFailures(t *testing.T) {
 		wantErr     string
 	}{
 		{name: "invalid current version", current: "dev", wantErr: "invalid current release version"},
+		{name: "invalid source version", current: "v1.0.0+source.not-a-commit", wantErr: "invalid current release version"},
 		{name: "latest release request", current: "v1.0.0", wantErr: "check latest GitHub release"},
 		{name: "invalid release version", current: "v1.0.0", releaseJSON: `{"tag_name":"nightly"}`, wantErr: "invalid release version"},
+		{name: "source snapshot is not a release", current: "v1.0.0+source.abcdef123456", releaseJSON: `{"tag_name":"v1.1.0+source.abcdef123456"}`, wantErr: "invalid release version"},
 		{name: "version overflow", current: "v1.0.0", releaseJSON: `{"tag_name":"v18446744073709551616.0.0"}`, wantErr: "invalid release version"},
 		{name: "binary missing", current: "v1.0.0", releaseJSON: `{"tag_name":"v1.1.0","assets":[{"name":"dispatch-` + runtime.GOOS + `-` + runtime.GOARCH + `.sigstore.json","url":"https://api.github.test/signature"}]}`, wantErr: "release asset"},
 		{name: "signature missing", current: "v1.0.0", releaseJSON: `{"tag_name":"v1.1.0","assets":[{"name":"dispatch-` + runtime.GOOS + `-` + runtime.GOARCH + `","url":"https://api.github.test/binary"}]}`, wantErr: "release asset"},

@@ -16,6 +16,19 @@ The database defaults to `data/dispatch.db`; pass `--db <path>` to change it.
 
 ## Web UI
 
+From a checkout, build, check, and start everything with one command:
+
+```bash
+./start.sh
+./start.sh --addr 127.0.0.1:7898  # forward any dispatch serve flags
+```
+
+The launcher needs Go, Node.js/npm, Git, Python 3, golangci-lint, and ShellCheck. It installs the locked web dependencies, runs the web lint, typecheck, tests and build, then Go vet, race tests, lint, ShellCheck and the launcher tests before building `./dispatch`. A failed check or build stops startup and leaves the previous binary intact. The server runs in the foreground; use Ctrl-C to stop it. It does not stop an existing server or install a background service.
+
+Clean checkout builds check for newer signed releases using the existing `gh` CLI login. Their version is the highest reachable stable tag plus `+source.<commit>` (or `v0.0.0+source.<commit>` before the first release), so they never update to that baseline or an older release. Dirty checkouts build as `dev` and skip self-update to preserve local edits. Use `./start.sh --no-self-update` to opt out, or `SKIP_TESTS=1 ./start.sh` to explicitly skip tests, vet and lint while still building the UI and binary. The launcher never pulls Git changes or publishes a release. Before the first release, a failed release check warns and continues to serve locally.
+
+For a manual build:
+
 ```bash
 cd web && npm ci && npm run build   # builds the UI into internal/webui/dist
 cd .. && go run ./cmd/dispatch serve # serves the API and the UI on http://127.0.0.1:7878
@@ -55,4 +68,4 @@ cosign verify-blob dispatch-linux-amd64.spdx.json \
 
 `workflow_dispatch` runs the same build, SBOM generation, signing and verification steps without publishing a release.
 
-Release builds check for a newer signed release when `dispatch serve` starts. The updater uses the existing `gh` CLI login, verifies the binary's Sigstore bundle against the release workflow identity, replaces the executable, and restarts it. If the check or installation fails, the current version continues to start with a warning. Use `dispatch serve --no-self-update` to skip the check. Development builds (`version: dev`) do not check for updates.
+Release builds and clean source builds from `./start.sh` check for a newer signed release when `dispatch serve` starts. The updater uses the existing `gh` CLI login, verifies the binary's Sigstore bundle against the release workflow identity, replaces the executable, and restarts it. If the check or installation fails, the current version continues to start with a warning. Use `dispatch serve --no-self-update` to skip the check. Development builds (`version: dev`, including `go run` and dirty checkouts) do not check for updates.

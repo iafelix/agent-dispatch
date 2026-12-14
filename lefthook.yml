@@ -40,6 +40,12 @@ pre-push:
     - name: release-notes
       run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
+    # CI: Shell checks / ShellCheck
+    - name: shellcheck
+      run: |
+        command -v shellcheck >/dev/null || { echo "shellcheck is not installed (brew install shellcheck)"; exit 1; }
+        git ls-files -z -- '*.sh' | xargs -0 shellcheck
+
     # CI: Web checks (skipped until web/package.json exists, as in CI)
     - name: web
       run: |
