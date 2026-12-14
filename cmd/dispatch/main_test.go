@@ -522,3 +522,21 @@ func TestServeServesTheUIPageWithoutAToken(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVersionPrintsTheBuildVersion(t *testing.T) {
+	old := version
+	version = "v1.2.3"
+	t.Cleanup(func() { version = old })
+	var out bytes.Buffer
+	if err := run([]string{"version"}, &out); err != nil || out.String() != "dispatch v1.2.3\n" {
+		t.Fatalf("out = %q, err = %v", out.String(), err)
+	}
+	closed, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	if err := run([]string{"version"}, closed); err == nil {
+		t.Fatal("a failed write must be reported")
+	}
+}

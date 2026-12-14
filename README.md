@@ -35,3 +35,7 @@ go test -race ./...
 ```
 
 To run everything CI runs before you push, install the hook once with `lefthook install`, or run `lefthook run pre-push --force` by hand.
+
+## Releases
+
+Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds the UI, cross-compiles static binaries for Linux and macOS (amd64 and arm64) with the tag as the version, and publishes them with a `SHA256SUMS` file as a GitHub release. `dispatch version` prints the embedded version; a local build prints `dev`.

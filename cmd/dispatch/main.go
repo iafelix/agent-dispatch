@@ -22,6 +22,9 @@ const (
 	dataDirMode = 0o700
 )
 
+// version is set at release time with -ldflags "-X main.version=<tag>".
+var version = "dev"
+
 // exit is a variable so a test can run main without ending the test process.
 var exit = os.Exit
 
@@ -34,9 +37,12 @@ func main() {
 
 func run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: dispatch status|backup|try|serve [--db path] [destination]")
+		return errors.New("usage: dispatch status|backup|try|serve|version [--db path] [destination]")
 	}
 	switch args[0] {
+	case "version":
+		_, err := fmt.Fprintln(out, "dispatch", version)
+		return err
 	case "try":
 		return try(args[1:], out)
 	case "serve":
