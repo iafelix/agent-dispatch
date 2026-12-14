@@ -24,6 +24,17 @@ A lean Go service with a React UI that runs AI agent tasks in parallel, tracks t
 - `internal/scheduler`: worker pool with a global concurrency and cost limit, retries and crash recovery.
 - `web/`: React board with live logs, cost per task and approve/retry actions.
 
+## Work request pipeline
+
+A work request is the unit the user submits. Tasks come out of it. Every stage ends in an approval gate, and nothing moves on without it.
+
+1. Intake: the user describes the work or points at an existing ADO card or issue. The orchestrator drafts goals, scope and a task breakdown with size, order and dependencies. Gate.
+2. Task creation: per request the user chooses new ADO User Stories (never Features), attach to existing cards, or local only. The UI previews exactly what will be written, and nothing reaches ADO before approval. Gate.
+3. Architect: writes the design per task, or per request when tasks are tightly linked. Gate.
+4. Code: one agent per task on the approved design version, in its own worktree. Independent tasks run in parallel. Optional gate before opening a PR.
+5. Review: a separate model checks the diff against the design and the acceptance criteria. Gate.
+6. Merge and tracker sync: Go updates card state and the tracker comment, then cleans up the worktree. Merge always needs approval.
+
 ## Task lifecycle
 
 `new` -> `ready` -> `running` -> `reviewing` -> `merged` -> `cleaned`, with `failed` and `blocked` as side states.
@@ -52,3 +63,6 @@ A lean Go service with a React UI that runs AI agent tasks in parallel, tracks t
 - Handoffs are state transitions in SQLite. Go builds each prompt from stored data (card, approved plan version, diff, test summary, review findings) and starts the next run. Prompts stay small: the diff, a test summary and the first failing lines, never whole files or full logs.
 - Agent output that Go consumes, such as review findings, uses a fixed JSON format (severity, file, line, message). Go validates it and retries once if it is malformed.
 - The HTTP API binds to localhost only and requires a token. Logs stream over server-sent events. The UI is a client of that API.
+- Every stage output is stored as a version with a diff. An approval is pinned to a version, and an agent only runs on an approved version.
+- Gate strictness is configurable per stage: always ask (default) or auto-approve when the stage output is clean. Models are configurable per stage. Each gate shows tokens used so far and a projected cost for the next stage.
+- Intake and architect are planning stages per work request, not extra agents on every task. Small tasks skip the architect stage unless it is enabled.
