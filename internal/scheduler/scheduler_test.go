@@ -32,6 +32,7 @@ while [ $# -gt 0 ]; do
   if [ "$1" = "--usage-output-file" ]; then printf '%s' '` + usageJSON + `' > "$2"; fi
   shift
 done
+echo '{"type":"assistant.message","data":{"content":"the answer","phase":"final_answer"}}'
 echo '{"type":"result","sessionId":"s1","exitCode":0}'
 ` + extra + "\n"
 	cmd = filepath.Join(dir, "copilot")
@@ -78,6 +79,9 @@ func TestDoRecordsASuccessfulRunWithReportedUsage(t *testing.T) {
 	out, err := f.s.Do(context.Background(), f.job())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out.Answer != "the answer" {
+		t.Fatalf("answer = %q", out.Answer)
 	}
 	if out.Status != runs.StatusSucceeded || out.Usage.Estimated || out.Usage.Input != 100 || out.Usage.Output != 20 || out.Usage.NanoAIU != 1000 {
 		t.Fatalf("outcome = %+v", out)

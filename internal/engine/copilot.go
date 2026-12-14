@@ -31,7 +31,7 @@ var DefaultDenyTools = []string{
 // CopilotArgs builds the headless argument list. The credit cap is a hard
 // per-session limit and the usage file receives the final token and credit counts.
 func CopilotArgs(o CopilotOptions) []string {
-	args := []string{"-p", o.Prompt, "--silent", "--no-ask-user", "--no-auto-update", "--output-format", "json"}
+	args := []string{"-p", o.Prompt, "--no-ask-user", "--no-auto-update", "--output-format", "json"}
 	if o.MaxCredits > 0 {
 		args = append(args, "--max-ai-credits", strconv.Itoa(o.MaxCredits))
 	}
@@ -129,4 +129,38 @@ func ParseCopilotResult(stream string) (CopilotResult, error) {
 		return CopilotResult{}, err
 	}
 	return CopilotResult{}, errors.New("engine: no result event in the output")
+}
+
+// ParseCopilotAnswer returns the agent's final answer from the JSONL stream: the last
+// assistant message in the final_answer phase, or else the last one with any text.
+func ParseCopilotAnswer(stream string) (string, error) {
+	sc := bufio.NewScanner(strings.NewReader(stream))
+	sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
+	var final, any string
+	for sc.Scan() {
+		var ev struct {
+			Type string `json:"type"`
+			Data struct {
+				Content string `json:"content"`
+				Phase   string `json:"phase"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type != "assistant.message" || ev.Data.Content == "" {
+			continue
+		}
+		any = ev.Data.Content
+		if ev.Data.Phase == "final_answer" {
+			final = ev.Data.Content
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	switch {
+	case final != "":
+		return final, nil
+	case any != "":
+		return any, nil
+	}
+	return "", errors.New("engine: no assistant answer in the output")
 }
