@@ -41,3 +41,6 @@ web/coverage/
 /.idea/
 .DS_Store
 ._*
+
+# Local direnv file that selects the GitHub CLI account
+/.envrc
