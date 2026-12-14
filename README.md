@@ -54,3 +54,5 @@ cosign verify-blob dispatch-linux-amd64.spdx.json \
 ```
 
 `workflow_dispatch` runs the same build, SBOM generation, signing and verification steps without publishing a release.
+
+Release builds check for a newer signed release when `dispatch serve` starts. The updater uses the existing `gh` CLI login, verifies the binary's Sigstore bundle against the release workflow identity, replaces the executable, and restarts it. If the check or installation fails, the current version continues to start with a warning. Use `dispatch serve --no-self-update` to skip the check. Development builds (`version: dev`) do not check for updates.

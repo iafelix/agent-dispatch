@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -540,3 +542,182 @@ func TestVersionPrintsTheBuildVersion(t *testing.T) {
 		t.Fatal("a failed write must be reported")
 	}
 }
+
+func TestUpdateBeforeServeWarnsAndContinuesAfterCheckFailure(t *testing.T) {
+	oldVersion, oldCheck := version, checkForUpdate
+	version = "v1.0.0"
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		return "", false, errors.New("offline")
+	}
+	t.Cleanup(func() {
+		version, checkForUpdate = oldVersion, oldCheck
+	})
+	var out bytes.Buffer
+	if err := updateBeforeServe(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "warning: self-update check failed; continuing with v1.0.0: offline") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestUpdateBeforeServeRestartsAfterInstallingUpdate(t *testing.T) {
+	oldVersion, oldCheck, oldRestart := version, checkForUpdate, restartSelf
+	version = "v1.0.0"
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		return "v1.1.0", true, nil
+	}
+	restarted := false
+	restartSelf = func() error {
+		restarted = true
+		return nil
+	}
+	t.Cleanup(func() {
+		version, checkForUpdate, restartSelf = oldVersion, oldCheck, oldRestart
+	})
+	var out bytes.Buffer
+	if err := updateBeforeServe(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !restarted || !strings.Contains(out.String(), "updated to v1.1.0; restarting") {
+		t.Fatalf("restarted = %v, output = %q", restarted, out.String())
+	}
+}
+
+func TestUpdateBeforeServeReturnsWarningWriteFailure(t *testing.T) {
+	oldCheck := checkForUpdate
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		return "", false, errors.New("offline")
+	}
+	t.Cleanup(func() { checkForUpdate = oldCheck })
+	if err := updateBeforeServe(context.Background(), failingWriter{}); err == nil {
+		t.Fatal("expected writer error")
+	}
+}
+
+func TestUpdateBeforeServeReturnsRestartOutputFailure(t *testing.T) {
+	oldCheck := checkForUpdate
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		return "v1.1.0", true, nil
+	}
+	t.Cleanup(func() { checkForUpdate = oldCheck })
+	if err := updateBeforeServe(context.Background(), failingWriter{}); err == nil {
+		t.Fatal("expected restart output failure")
+	}
+}
+
+func TestUpdateBeforeServeReturnsRestartFailure(t *testing.T) {
+	oldVersion, oldCheck, oldRestart := version, checkForUpdate, restartSelf
+	version = "v1.0.0"
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		return "v1.1.0", true, nil
+	}
+	restartSelf = func() error { return errors.New("restart failed") }
+	t.Cleanup(func() {
+		version, checkForUpdate, restartSelf = oldVersion, oldCheck, oldRestart
+	})
+	if err := updateBeforeServe(context.Background(), &bytes.Buffer{}); err == nil || err.Error() != "restart failed" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestServeNoSelfUpdateSkipsCheck(t *testing.T) {
+	oldVersion, oldCheck := version, checkForUpdate
+	version = "v1.0.0"
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		t.Fatal("self-update check must be skipped")
+		return "", false, nil
+	}
+	t.Cleanup(func() {
+		version, checkForUpdate = oldVersion, oldCheck
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dir := t.TempDir()
+	err := serve(ctx, []string{
+		"--db", filepath.Join(dir, "d.db"),
+		"--addr", "127.0.0.1:0",
+		"--token-file", filepath.Join(dir, "token"),
+		"--no-self-update",
+	}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServeReturnsSelfUpdateOutputFailure(t *testing.T) {
+	oldCheck := checkForUpdate
+	checkForUpdate = func(context.Context, string) (string, bool, error) {
+		return "", false, errors.New("offline")
+	}
+	t.Cleanup(func() { checkForUpdate = oldCheck })
+
+	err := serve(context.Background(), []string{
+		"--db", filepath.Join(t.TempDir(), "d.db"),
+		"--addr", "127.0.0.1:0",
+		"--token-file", filepath.Join(t.TempDir(), "token"),
+	}, failingWriter{})
+	if err == nil {
+		t.Fatal("expected update warning output failure")
+	}
+}
+
+type failingListener struct{}
+
+func (failingListener) Accept() (net.Conn, error) { return nil, errors.New("listener accept failed") }
+func (failingListener) Close() error              { return nil }
+func (failingListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7878}
+}
+
+func TestServeReturnsServerFailure(t *testing.T) {
+	oldListen := listenTCP
+	listenTCP = func(string, string) (net.Listener, error) { return failingListener{}, nil }
+	t.Cleanup(func() { listenTCP = oldListen })
+
+	err := serve(context.Background(), []string{
+		"--db", filepath.Join(t.TempDir(), "d.db"),
+		"--addr", "127.0.0.1:0",
+		"--token-file", filepath.Join(t.TempDir(), "token"),
+		"--no-self-update",
+	}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "listener accept failed") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestRestartExecutesCurrentBinary(t *testing.T) {
+	oldExecutablePath, oldExec := executablePath, execProcess
+	expectedPath := "/tmp/dispatch-test"
+	executablePath = func() (string, error) { return expectedPath, nil }
+	called := false
+	execProcess = func(path string, args, env []string) error {
+		called = true
+		if path != expectedPath || len(args) == 0 || len(env) == 0 {
+			t.Fatalf("exec path = %q, args = %v, env length = %d", path, args, len(env))
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		executablePath, execProcess = oldExecutablePath, oldExec
+	})
+	if err := restart(); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("process replacement was not invoked")
+	}
+}
+
+func TestRestartReturnsExecutableLookupFailure(t *testing.T) {
+	oldExecutablePath := executablePath
+	executablePath = func() (string, error) { return "", errors.New("lookup failed") }
+	t.Cleanup(func() { executablePath = oldExecutablePath })
+	if err := restart(); err == nil || !strings.Contains(err.Error(), "lookup failed") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -36,11 +35,17 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	addr := fs.String("addr", defaultAddr, "loopback address to listen on")
 	wtRoot := fs.String("worktrees", defaultWorktrees, "directory holding task worktrees")
 	tokenFile := fs.String("token-file", defaultTokenFile, "file holding the API token (created with mode 0600)")
+	noSelfUpdate := fs.Bool("no-self-update", false, "skip the startup self-update check")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if err := api.ValidateLoopbackAddr(*addr); err != nil {
 		return err
+	}
+	if !*noSelfUpdate {
+		if err := updateBeforeServe(ctx, out); err != nil {
+			return err
+		}
 	}
 	if *tokenFile == defaultTokenFile {
 		if err := ensureDefaultDir(*tokenFile); err != nil {
@@ -51,6 +56,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+
 	s, err := openStore(*dbPath)
 	if err != nil {
 		return err
@@ -69,7 +75,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	ln, err := net.Listen("tcp", *addr)
+	ln, err := listenTCP("tcp", *addr)
 	if err != nil {
 		return err
 	}
@@ -103,4 +109,19 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		err = <-shutdownResult
 	}
 	return err
+}
+
+func updateBeforeServe(ctx context.Context, out io.Writer) error {
+	latest, updated, err := checkForUpdate(ctx, version)
+	if err != nil {
+		_, writeErr := fmt.Fprintf(out, "warning: self-update check failed; continuing with %s: %v\n", version, err)
+		return writeErr
+	}
+	if !updated {
+		return nil
+	}
+	if _, err := fmt.Fprintf(out, "updated to %s; restarting\n", latest); err != nil {
+		return err
+	}
+	return restartSelf()
 }
