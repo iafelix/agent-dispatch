@@ -76,6 +76,15 @@ jobs:
         if: steps.web.outputs.present == 'true'
         run: npm run lint && npm run typecheck && npm test && npm run build
         working-directory: web
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.web.outputs.present == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Binary embeds the built UI
+        if: steps.web.outputs.present == 'true'
+        run: |
+          go build -o "$RUNNER_TEMP/dispatch" ./cmd/dispatch
+          grep -q '<title>agent-dispatch</title>' "$RUNNER_TEMP/dispatch"
 
   deps:
     name: Dependency scan
