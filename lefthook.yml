@@ -61,7 +61,8 @@ pre-push:
     - name: trivy
       run: |
         command -v trivy >/dev/null || { echo "trivy is not installed (brew install trivy)"; exit 1; }
-        trivy fs --scanners vuln,misconfig --exit-code 1 --ignore-unfixed .
+        # node_modules is rewritten by the web job running in parallel, and CI has none at this point.
+        trivy fs --scanners vuln,misconfig --exit-code 1 --ignore-unfixed --skip-dirs web/node_modules .
 
     # CI: Static analysis / Semgrep
     - name: semgrep

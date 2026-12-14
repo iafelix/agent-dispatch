@@ -1,0 +1,35 @@
+import type { Api, Stage } from './api'
+import { useLoad } from './useLoad'
+
+interface Props {
+  api: Api
+  taskId: string
+  refreshKey: number
+  onSelect: (stage: Stage, version: number) => void
+}
+
+export function TaskDetail({ api, taskId, refreshKey, onSelect }: Props) {
+  const detail = useLoad(() => api.task(taskId), [api, taskId, refreshKey])
+  if (detail.error !== null) return <p role="alert" className="error">{detail.error}</p>
+  if (detail.data === null) return <p className="empty">Loading…</p>
+  return (
+    <section aria-labelledby="task-title">
+      <h2 id="task-title">{detail.data.task.title}</h2>
+      <p className="hint">State: {detail.data.task.state}</p>
+      {detail.data.versions.length === 0 && <p className="empty">No stage output yet.</p>}
+      <ul className="list">
+        {detail.data.versions.map((v) => (
+          <li key={`${v.stage}/${v.version}`}>
+            <button type="button" onClick={() => onSelect(v.stage, v.version)}>
+              <span className="stage">{v.stage}</span> v{v.version}
+              {v.stale && ' · stale'}
+              {v.approved_at && ' · approved'}
+              {v.rejected_at && ' · rejected'}
+              {v.changes_comment && ' · changes requested'}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
