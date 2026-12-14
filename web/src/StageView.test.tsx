@@ -7,14 +7,20 @@ import { isActionable, StageView } from './StageView'
 
 type Handler = Reply | ((body: unknown) => Reply)
 
-function setup(rows: VersionRow[], extra: Record<string, Handler> = {}, diffReply: Reply = { body: diffResult() }) {
+function setup(
+  rows: VersionRow[],
+  extra: Record<string, Handler> = {},
+  diffReply: Reply = { body: diffResult() },
+  stage: VersionRow['stage'] = 'intake',
+  hasBranch = false,
+) {
   const fetchFn = fakeFetch({
-    'GET /api/tasks/t1': { body: { task: task(), versions: rows } },
-    'GET /api/tasks/t1/stages/intake/versions/1/diff': diffReply,
+    'GET /api/tasks/t1': { body: { task: task(hasBranch ? { branch: 'task/t1' } : {}), versions: rows } },
+    [`GET /api/tasks/t1/stages/${stage}/versions/1/diff`]: diffReply,
     ...extra,
   })
   const onChanged = vi.fn()
-  render(<StageView api={createApi('t', fetchFn)} taskId="t1" stage="intake" version={1} refreshKey={0} onChanged={onChanged} />)
+  render(<StageView api={createApi('t', fetchFn)} taskId="t1" stage={stage} version={1} refreshKey={0} onChanged={onChanged} />)
   return { fetchFn, onChanged }
 }
 
@@ -30,6 +36,25 @@ describe('StageView', () => {
   it('names the earlier version it compares with', async () => {
     setup([version({ version: 1 })], {}, { body: diffResult({ from: 3, to: 4 }) })
     expect(await screen.findByText(/compared with v3/)).toBeInTheDocument()
+  })
+
+  it('shows the task patch inside the code stage', async () => {
+    setup(
+      [version({ stage: 'code' })],
+      { 'GET /api/tasks/t1/diff': { body: { branch: 'task/t1', files: ['main.go'], patch: '+ code', truncated: false } } },
+      { body: diffResult({ stage: 'code' }) },
+      'code',
+      true,
+    )
+    expect(await screen.findByRole('heading', { name: 'Code changes' })).toBeInTheDocument()
+    expect(await screen.findByText('1 file changed: main.go')).toBeInTheDocument()
+    expect(screen.getByText('+ code')).toBeInTheDocument()
+  })
+
+  it('does not request a task patch for stages without a worktree', async () => {
+    setup([version({ stage: 'code' })], {}, { body: diffResult({ stage: 'code' }) }, 'code')
+    expect(await screen.findByRole('heading', { name: /code v1/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Code changes' })).toBeNull()
   })
 
   it('approves and tells the app something changed', async () => {
