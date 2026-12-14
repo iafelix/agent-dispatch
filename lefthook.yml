@@ -69,3 +69,9 @@ pre-push:
       run: |
         command -v semgrep >/dev/null || { echo "semgrep is not installed (brew install semgrep)"; exit 1; }
         semgrep scan --config=p/golang --config=p/secrets --config=p/typescript --metrics=off --severity=ERROR --error
+
+    # CI: Spell check. Configured in _typos.toml (US English).
+    - name: typos
+      run: |
+        command -v typos >/dev/null || { echo "typos is not installed (brew install typos-cli)"; exit 1; }
+        typos

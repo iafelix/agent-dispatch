@@ -173,7 +173,7 @@ func statusOf(res engine.Result) runs.Status {
 	}
 }
 
-// usageOf prefers what the engine reported and falls back to a labelled estimate.
+// usageOf prefers what the engine reported and falls back to a labeled estimate.
 func usageOf(usageFile string, job Job, res engine.Result) runs.Usage {
 	u, err := engine.ParseCopilotUsage(usageFile)
 	if err != nil {
