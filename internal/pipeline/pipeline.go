@@ -246,3 +246,78 @@ func stageIndex(s Stage) int {
 	}
 	return -1
 }
+
+// TaskRow is a task as listed.
+type TaskRow struct {
+	ID        string `json:"id"`
+	RepoID    string `json:"repo_id"`
+	Title     string `json:"title"`
+	State     State  `json:"state"`
+	CreatedAt string `json:"created_at"`
+}
+
+// VersionRow is one stored stage output.
+type VersionRow struct {
+	TaskID     string `json:"task_id"`
+	Stage      Stage  `json:"stage"`
+	Version    int    `json:"version"`
+	Output     string `json:"output"`
+	Stale      bool   `json:"stale"`
+	ApprovedBy string `json:"approved_by,omitempty"`
+	ApprovedAt string `json:"approved_at,omitempty"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// ListTasks returns every task, newest first.
+func (p *Pipeline) ListTasks() ([]TaskRow, error) {
+	rows, err := p.db.Query(`SELECT id, repo_id, title, state, created_at FROM tasks ORDER BY created_at DESC, rowid DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TaskRow
+	for rows.Next() {
+		var t TaskRow
+		if err := rows.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+const versionColumns = `task_id, stage, version, output, stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at`
+
+// Versions returns every stage version of a task in creation order.
+func (p *Pipeline) Versions(taskID string) ([]VersionRow, error) {
+	return p.queryVersions(`SELECT `+versionColumns+` FROM stage_versions WHERE task_id = ? ORDER BY created_at, rowid`, taskID)
+}
+
+// Pending is the approvals inbox: the latest version of each stage that is
+// fresh and not yet approved, oldest first.
+func (p *Pipeline) Pending() ([]VersionRow, error) {
+	return p.queryVersions(
+		`SELECT ` + versionColumns + ` FROM stage_versions sv
+		 WHERE approved_at IS NULL AND stale = 0
+		   AND version = (SELECT MAX(version) FROM stage_versions WHERE task_id = sv.task_id AND stage = sv.stage)
+		 ORDER BY created_at, rowid`)
+}
+
+func (p *Pipeline) queryVersions(query string, args ...any) ([]VersionRow, error) {
+	rows, err := p.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VersionRow
+	for rows.Next() {
+		var v VersionRow
+		var stale int
+		if err := rows.Scan(&v.TaskID, &v.Stage, &v.Version, &v.Output, &stale, &v.ApprovedBy, &v.ApprovedAt, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		v.Stale = stale == 1
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

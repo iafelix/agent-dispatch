@@ -10,6 +10,7 @@ Early development. The store, the task state machine with approvals, and the out
 ```bash
 go run ./cmd/dispatch status                 # task counts by state
 go run ./cmd/dispatch backup data/backup.db  # consistent copy of the database
+go run ./cmd/dispatch serve                  # local API on 127.0.0.1:7878, token in data/api-token
 ```
 
 The database defaults to `data/dispatch.db`; pass `--db <path>` to change it.

@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/store"
@@ -169,5 +173,76 @@ func TestDefaultDatabaseDirectoryIsCreated(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("data", "dispatch.db")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func TestServeAnswersWithTheTokenAndStopsOnCancel(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, []string{"--db", filepath.Join(dir, "d.db"), "--addr", "127.0.0.1:0", "--token-file", filepath.Join(dir, "token")}, out)
+	}()
+	var base string
+	for i := 0; i < 100 && base == ""; i++ {
+		if _, rest, ok := strings.Cut(out.String(), "listening on "); ok {
+			base = strings.TrimSpace(strings.SplitN(rest, "\n", 2)[0])
+		} else {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if base == "" {
+		t.Fatalf("server did not start: %q", out.String())
+	}
+	token, err := os.ReadFile(filepath.Join(dir, "token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("GET", base+"/api/tasks", nil)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("without a token: %v, %v", resp, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("with a token: %v, %v", resp, err)
+	}
+	resp.Body.Close()
+	if strings.Contains(out.String(), strings.TrimSpace(string(token))) {
+		t.Fatal("the token must never be printed")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not stop")
+	}
+}
+
+func TestServeRefusesANonLoopbackAddress(t *testing.T) {
+	err := serve(context.Background(), []string{"--db", filepath.Join(t.TempDir(), "d.db"), "--addr", "0.0.0.0:0", "--token-file", filepath.Join(t.TempDir(), "t")}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("err = %v", err)
 	}
 }
