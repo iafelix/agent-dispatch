@@ -123,6 +123,7 @@ Adopted from two reference projects: a Go and SQLite review daemon (strict invar
 - `.github/ISSUE_TEMPLATE/`: bug report and feature request forms, blank issues disabled.
 - `.github/workflows/ci.yml`: Go format, vet, lint, test, module drift and govulncheck; web lint, typecheck, test and build; Trivy; gitleaks over the full history; Semgrep. Actions are pinned by commit SHA, permissions are read-only, and Go and web jobs skip until `go.mod` or `web/package.json` exist.
 - `.github/dependabot.yml`: weekly, one pull request per update, for Go modules, npm and GitHub Actions.
+- `.gitignore`: build output, local data and worktrees, per-instance config, secrets, web artifacts, and local agent state (`handoff/`, `.omc/`, `AGENTS.local.md`). CI fails if a private path was ever tracked.
 - `.github/CODEOWNERS`, `.golangci.yml` (bug-catching linters only) and `.gitleaks.toml` (default rules, allowlist only for proven false positives).
 
 Still to add when there is code to protect:

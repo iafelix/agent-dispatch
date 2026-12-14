@@ -90,6 +90,10 @@ jobs:
         run: >
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1
           git /repo --no-banner --redact
+      - name: Private paths must never be tracked
+        run: |
+          out=$(git ls-files -- ':(glob)**/handoff/**' ':(glob)**/.omc/**') && test -z "$out"
+          out=$(git log --all --no-renames --diff-filter=A --name-only --format= -- ':(glob)**/handoff/**' ':(glob)**/.omc/**') && test -z "$out"
 
   sast:
     name: Static analysis
