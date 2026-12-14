@@ -133,7 +133,31 @@ Still to add when there is code to protect:
 - A CI job that runs the suite under a strict git configuration, since the app drives git worktrees.
 - Per-user cache isolation for tests, so a test never touches the live data directory.
 - A pull request body check in CI that enforces the template sections.
+- A Sonar quality gate and Markdown lint and link checks in CI.
 - A PR review bot (for example Greptile or a Sonar quality gate) as a required check once the repository has real changes.
+
+## Quality, tests and documentation
+
+Tests
+- Test first. Unit tests for the store, state machine, sizing, gates, budget and prompt building. Store tests use in-memory SQLite. Engine tests use a fake executable. Tracker tests use recorded fixtures. No test reaches the network or a real agent.
+- Integration tests run the whole pipeline with the fake engine (dry-run mode): intake, gates, versioned approvals, parallel tasks, crash recovery and cleanup.
+- Contract tests keep the Go API types and the web client in sync.
+- Security regression tests: the agent environment holds no credentials, tracker writes never come from an agent, agent text never auto-links placeholders, and the API refuses requests without a token.
+- Web: component tests for the approval and diff views, and a small end-to-end run against the fake engine.
+- The race detector runs in CI. Tests that touch the data directory set an isolated cache path, so a test never writes next to the live app.
+
+Coverage
+- CI fails below 80% total Go coverage, with the threshold in one place. New code is held to a higher bar: 95% on new lines and branches once a Sonar quality gate is wired in. Gaps are found by intersecting the coverage profile with the diff.
+- The threshold is never lowered and files are never excluded just to pass. Wiring that cannot be unit tested, such as the bootstrap file, may stay uncovered if the total still passes.
+
+Documentation
+- `README.md`: what it is, quickstart, prerequisites and a `doctor` command that checks the CLIs, the database and the port, printing the fix for every failure.
+- `docs/DEVELOPING.md`: setup, commands and the everyday workflow only.
+- `docs/ARCHITECTURE.md`: the stage pipeline and state machine, with `DESIGN.md` as the decision record.
+- `docs/API.md`: generated from the API definitions, with a CI check that fails when it drifts.
+- `docs/OPERATIONS.md`: backup and restore, recovery of interrupted runs, budgets and notifications.
+- A change that alters behavior or commands updates the matching doc in the same pull request. Docs are English only, with short sentences and no screenshots.
+- CI will lint Markdown and check links once `docs/` exists.
 
 ## Architecture
 
