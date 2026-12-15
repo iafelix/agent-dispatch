@@ -63,6 +63,7 @@ type Request struct {
 	Title         string
 	Description   string
 	Model         string
+	ReviewModel   string
 	Base          string
 	DesignTimeout time.Duration
 	CodeTimeout   time.Duration
@@ -77,6 +78,8 @@ type Design struct {
 
 // Report is what the run produced.
 type Report struct {
+	CodeVersion  int
+	AuthorModels []string
 	TaskID       string
 	Branch       string
 	Worktree     string
@@ -232,8 +235,10 @@ func runCode(ctx context.Context, d Deps, req Request, taskID string, design Des
 	}
 	rep.VerifyOK, rep.VerifyOutput = verify(ctx, d.Verify, rep.Worktree, req.CodeTimeout)
 	say(w, "verification ok=%v, %d files changed\n", rep.VerifyOK, len(rep.Files))
-	_, err = d.Pipe.AddVersionBy(taskID, pipeline.StageCode, pipeline.ActorCoder, mustJSON(map[string]any{
+	rep.AuthorModels = out.Models
+	rep.CodeVersion, err = d.Pipe.AddVersionBy(taskID, pipeline.StageCode, pipeline.ActorCoder, mustJSON(map[string]any{
 		"summary": clip(out.Answer, maxSummaryChars), "files_changed": rep.Files, "verify_ok": rep.VerifyOK,
+		"author_models": rep.AuthorModels,
 	}))
 	return err
 }

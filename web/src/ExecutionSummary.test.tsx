@@ -36,6 +36,15 @@ it('shows successful execution without offering a retry', async () => {
   expect(screen.queryByRole('button', { name: 'Retry stage' })).toBeNull()
 })
 
+it.each(['waiting', 'done'])('explains the separate code gate while review is %s', async (status) => {
+  const api = createApi('t', fakeFetch({ 'GET /api/tasks/t1/execution': { body: {
+    execution: { status, stage: 'review', error: '' }, totals: { runs: 2, tokens: 10, nano_aiu: 0, estimated: false },
+  } } }))
+  render(<ExecutionSummary api={api} taskId="t1" refreshKey={0} onChanged={vi.fn()} />)
+  await screen.findByText(/Stage: review/)
+  expect(screen.queryByText(/Approve the latest code output/)).toBe(status === 'waiting' ? screen.getByText(/Approve the latest code output/) : null)
+})
+
 it('surfaces execution fetch failures', async () => {
   const api = createApi('t', fakeFetch({ 'GET /api/tasks/t1/execution': { status: 404, body: { error: 'Missing task' } } }))
   render(<ExecutionSummary api={api} taskId="t1" refreshKey={0} onChanged={vi.fn()} />)

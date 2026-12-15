@@ -16,6 +16,7 @@ export interface Repository {
   path: string
   base: string
   model: string
+  review_model: string
   verify: string[]
   local_runs: boolean
 }
@@ -25,6 +26,24 @@ export interface TaskInput {
   title: string
   description: string
   model: string
+  review_model: string
+}
+
+export interface ReviewFinding {
+  severity: string
+  file: string
+  line: number
+  message: string
+}
+
+export interface ReviewReport {
+  summary: string
+  findings: ReviewFinding[]
+  author_models: string[]
+  reviewer_models: string[]
+  intake_version: number
+  design_version: number
+  code_version: number
 }
 
 export interface TaskPreview {

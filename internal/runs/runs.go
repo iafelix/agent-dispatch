@@ -3,9 +3,13 @@ package runs
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
+
+	"github.com/iafelix/agent-dispatch/internal/store"
 )
 
 // Status is the state of a run.
@@ -61,7 +65,7 @@ func (r *Runs) Start(taskID, stage, engine, model string) (int64, error) {
 }
 
 // Finish records the outcome of a running run. It succeeds once per run.
-func (r *Runs) Finish(id int64, status Status, exitCode int, u Usage) error {
+func (r *Runs) Finish(id int64, status Status, exitCode int, u Usage, models ...string) error {
 	switch status {
 	case StatusSucceeded, StatusFailed, StatusTimedOut, StatusCancelled, StatusInterrupted:
 	case StatusRunning:
@@ -73,20 +77,49 @@ func (r *Runs) Finish(id int64, status Status, exitCode int, u Usage) error {
 	if u.Estimated {
 		estimated = 1
 	}
+	reported, _ := json.Marshal(models)
 	res, err := r.db.Exec(
 		`UPDATE runs SET status = ?, exit_code = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
 		 cache_write_tokens = ?, reasoning_tokens = ?, nano_aiu = ?, premium_requests = ?, estimated = ?,
-		 finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		 reported_models = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		 WHERE id = ? AND status = 'running'`,
 		status, exitCode, u.Input, u.Output, u.CacheRead, u.CacheWrite, u.Reasoning, u.NanoAIU, u.PremiumRequests,
-		estimated, id)
+		estimated, string(reported), id)
 	if err != nil {
 		return err
 	}
+
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotRunning
 	}
 	return nil
+}
+
+// Models includes failed attempts because a retry keeps their worktree edits.
+func (r *Runs) Models(taskID, stage string) ([]string, error) {
+	history, err := store.Collect(r.db, func(row *sql.Rows) ([]string, error) {
+		var body string
+		if err := row.Scan(&body); err != nil {
+			return nil, err
+		}
+		var models []string
+		if err := json.Unmarshal([]byte(body), &models); err != nil {
+			return nil, err
+		}
+		if len(models) == 0 {
+			return nil, errors.New("model identity is missing from an earlier run; create a new task for independent review")
+		}
+		return models, nil
+	}, `SELECT reported_models FROM runs WHERE task_id=? AND stage=? ORDER BY id`, taskID, stage)
+	if err != nil {
+		return nil, err
+	}
+	var models []string
+	for _, entry := range history {
+		models = append(models, entry...)
+	}
+	slices.Sort(models)
+	return slices.Compact(models), nil
 }
 
 // MarkInterrupted flags runs left running by a previous process. Their

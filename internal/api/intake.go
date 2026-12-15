@@ -74,7 +74,15 @@ func (s *Server) taskInput(w http.ResponseWriter, r *http.Request) (store.TaskIn
 		return input, repo, false
 	}
 	if input.Model == "" {
-		input.Model = repo.Model
+		input.Model = strings.TrimSpace(repo.Model)
+	}
+	input.ReviewModel = strings.TrimSpace(input.ReviewModel)
+	if input.ReviewModel == "" {
+		input.ReviewModel = strings.TrimSpace(repo.ReviewModel)
+	}
+	if input.ReviewModel == "" || len(input.ReviewModel) > maxModelName || len(input.Model) > maxModelName || strings.EqualFold(input.Model, input.ReviewModel) {
+		fail(w, http.StatusBadRequest, "a reviewer model different from the author is required; model names must not exceed 200 bytes")
+		return input, repo, false
 	}
 	return input, repo, true
 }

@@ -16,6 +16,7 @@ export function NewTask({ api, refreshKey, onChanged, onCreated }: Props) {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [model, setModel] = useState('')
+  const [reviewModel, setReviewModel] = useState('')
   const [manage, setManage] = useState(false)
   const [preview, setPreview] = useState<TaskPreview | null>(null)
   const [busy, setBusy] = useState(false)
@@ -26,7 +27,7 @@ export function NewTask({ api, refreshKey, onChanged, onCreated }: Props) {
     setBusy(true)
     setError(null)
     try {
-      setPreview(await api.previewTask({ repo_id: repoId, title, description, model }))
+      setPreview(await api.previewTask({ repo_id: repoId, title, description, model, review_model: reviewModel }))
     } catch (error) {
       setError(String(error))
     } finally {
@@ -70,6 +71,9 @@ export function NewTask({ api, refreshKey, onChanged, onCreated }: Props) {
           <label htmlFor="task-model">Task model</label>
           <input id="task-model" maxLength={200} value={model} disabled={busy} onChange={(event) => setModel(event.target.value)} />
           <p className="hint">Leave empty to use the registered repository's model or the CLI default.</p>
+          <label htmlFor="task-review-model">Reviewer model</label>
+          <input id="task-review-model" maxLength={200} value={reviewModel} disabled={busy} onChange={(event) => setReviewModel(event.target.value)} />
+          <p className="hint">Required here or in the registration. Must differ from the actual author model reported by the CLI.</p>
           <div className="actions"><button type="submit" disabled={busy}>Preview task</button></div>
         </form>
       ) : (
@@ -80,6 +84,8 @@ export function NewTask({ api, refreshKey, onChanged, onCreated }: Props) {
           <p className="hint">Repository: {preview.repository.name} · Base: {preview.repository.base}</p>
           <p className="hint">Checkout: {preview.repository.path}</p>
           <p className="hint">Verification arguments: {JSON.stringify(preview.repository.verify)}</p>
+          <p className="hint">Author: {preview.input.model || 'CLI default'} · Reviewer: {preview.input.review_model}</p>
+          <p className="hint">Approve the code output to start review, then decide separately on its findings.</p>
           <p className="hint">Creating this task only creates an intake approval gate. No agent runs before approval.</p>
           <div className="actions">
             <button type="button" disabled={busy} onClick={() => { void create(preview) }}>Create local task</button>

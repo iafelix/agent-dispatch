@@ -7,7 +7,7 @@ interface Props {
   onChanged: () => void
 }
 
-const emptyRepo: Repository = { id: '', name: '', path: '', base: 'main', model: '', verify: ['go', 'test', './...'], local_runs: false }
+const emptyRepo: Repository = { id: '', name: '', path: '', base: 'main', model: '', review_model: '', verify: ['go', 'test', './...'], local_runs: false }
 
 export function RepositoryForm({ api, repositories, onChanged }: Props) {
   const [repo, setRepo] = useState(emptyRepo)
@@ -58,6 +58,7 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
           <p>{preview.name}: {preview.path}</p>
           <p className="hint">Base: {preview.base} · Local runs: {preview.local_runs ? 'enabled' : 'observe-only'}</p>
           <p className="hint">Verification arguments: {JSON.stringify(preview.verify)}</p>
+          <p className="hint">Author: {preview.model || 'CLI default'} · Reviewer: {preview.review_model || 'required when creating a task'}</p>
           <p className="hint">Tracker writes remain disabled. Agents may edit only task worktrees after stage approval.</p>
           <div className="actions">
             <button type="button" disabled={busy} onClick={() => { void save(preview) }}>Confirm repository</button>
@@ -81,6 +82,9 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
           <label htmlFor="repo-model">Default model</label>
           <input id="repo-model" value={repo.model} onChange={(event) => setRepo({ ...repo, model: event.target.value })} />
           <p className="hint">Leave empty to use the Copilot CLI default.</p>
+          <label htmlFor="repo-review-model">Default reviewer model</label>
+          <input id="repo-review-model" maxLength={200} value={repo.review_model} onChange={(event) => setRepo({ ...repo, review_model: event.target.value })} />
+          <p className="hint">A separate model for independent review. Tasks may override this default.</p>
           <label htmlFor="repo-verify">Verification arguments</label>
           <textarea id="repo-verify" value={verify} onChange={(event) => setVerify(event.target.value)} />
           <p className="hint">A JSON array executed directly, not through a shell.</p>

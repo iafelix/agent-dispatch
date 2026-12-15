@@ -19,6 +19,8 @@ type CopilotOptions struct {
 	AllowTools []string
 	DenyTools  []string
 	AllowURLs  []string
+	// NoTools limits a reasoning-only stage to its supplied prompt.
+	NoTools bool
 }
 
 // DefaultDenyTools blocks what only Go may do: pushing, tracker writes and raw network
@@ -53,6 +55,10 @@ func CopilotArgs(o CopilotOptions) []string {
 	}
 	for _, u := range o.AllowURLs {
 		args = append(args, "--allow-url="+u)
+	}
+	if o.NoTools {
+		args = append(args, "--available-tools=", "--disable-builtin-mcps", "--no-custom-instructions",
+			"--deny-tool=shell", "--deny-tool=read", "--deny-tool=write", "--deny-tool=url")
 	}
 	return args
 }

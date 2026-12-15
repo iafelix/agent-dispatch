@@ -41,15 +41,20 @@ For development, run `go run ./cmd/dispatch serve` and `cd web && npm run dev`, 
 ## Run a local task through the UI
 
 1. Start with `./start.sh`, open the printed address, and authenticate with the local API token.
-2. Open **New task → Manage repositories**. Register an existing checkout with its absolute path, local base branch, optional default model, and verification arguments as a JSON array (for example `["go","test","./..."]`). Preview and confirm the registration. Nothing is discovered or enabled automatically.
+2. Open **New task → Manage repositories**. Register an existing checkout with its absolute path, local base branch, optional author/reviewer model defaults, and verification arguments as a JSON array (for example `["go","test","./..."]`). Preview and confirm the registration. Nothing is discovered or enabled automatically.
 3. Registrations start observe-only. Explicitly select **Enable local agent runs**, preview, and confirm to allow approved tasks to edit their own worktrees. Tracker writes remain disabled.
-4. Select the registration, enter a task title and description, optionally override its model, and preview before choosing **Create local task**. Creation persists an intake gate; it does not start an agent.
+4. Select the registration, enter a task title and description, and choose a reviewer model (or use the registration's reviewer default). The author can use the CLI default; the reviewer must differ from every reported code-author model. Both models are shown in the preview before **Create local task**. Creation persists an intake gate; it does not start an agent.
 5. Approve intake in **Approvals** to run Mimir's design with the Copilot CLI. Inspect or edit the design, then approve that exact version to run code in an isolated task worktree.
-6. Inspect **Code changes**, the verification summary, and the run/token/AI-credit totals in the task view. Execution stops at the review gate; it never pushes, opens a PR, merges, or writes to a tracker.
+6. Inspect **Code changes**, the verification summary, and the run/token/AI-credit totals. Approve that code version to start Tyr's independent review of the verified diff, approved design, requirements, and test results.
+7. Inspect the structured findings (severity, file, line, message) and reported models. Even an empty findings list requires a separate human decision. Nothing commits, pushes, opens a PR, merges, or writes to a tracker.
 
 Repository controls remain editable in the UI, except while one of their tasks is running. Approvals and stage outputs also cannot change during an active stage, so its approved inputs stay pinned. Requesting design changes or editing intake triggers a new design only after fresh intake approval. Ordinary failures are displayed on the task; **Retry stage** is an explicit action and reuses any recorded worktree. After interrupted execution, inspect that worktree before retrying. Disabling a registration blocks new stages.
 
-Go polls persisted work without spending agent tokens while approvals are pending. It runs one local stage at a time, with the existing ten-run task cap and design/code timeouts. Verification arguments execute directly, never through a shell. Reported usage is shown separately from estimated fallback usage. The review output in this first local workflow is a deterministic verification summary, not an independent AI review.
+Go polls persisted work without spending agent tokens while approvals are pending. It runs one local stage at a time, with the existing ten-run task cap, ten-minute design/review timeouts, and thirty-minute code timeout. Verification arguments execute directly, never through a shell. Reported usage is shown separately from estimated fallback usage.
+
+Review fails visibly if model identity is unavailable or overlaps any code attempt, including failed attempts whose edits were retained. Malformed findings are retried once within the same budget. The reviewer receives no tool access and runs outside the task checkout; this is defense in depth, not an OS sandbox. Go retains immutable verification/diff evidence separately from editable gate text and refuses review if the worktree changes. A review failure can be retried without rerunning code. If code or its upstream inputs need changing after coding, create a new task; automated code-fix/re-review rounds are not implemented yet. Request changes records feedback but does not start a code-fix run.
+
+Tasks created before independent review was introduced retain their legacy verification-only result. Create a new task to use the independent reviewer; existing approvals do not authorize a new agent run.
 
 ## Check your changes
 

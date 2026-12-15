@@ -129,7 +129,7 @@ func TestLocalHandlersSurfaceDatabaseFailures(t *testing.T) {
 	if _, err := s.DB.Exec(`CREATE TRIGGER fail_create BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT,'injected'); END`); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Another"})
+	body, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Another", ReviewModel: "review-model"})
 	if rec := f.do(t, "POST", "/api/tasks", string(body), nil); rec.Code != 500 {
 		t.Fatalf("creation failure: %d", rec.Code)
 	}
@@ -160,10 +160,11 @@ func runLocalRegistrationTest(t *testing.T, f *fixture, path string) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &repo); err != nil {
 		t.Fatal(err)
 	}
-	input, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Example", Description: "Small change"})
+	input, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Example", Description: "Small change", ReviewModel: "review-model"})
 	if rec := f.do(t, "POST", "/api/tasks/preview", string(input), nil); rec.Code != 400 {
 		t.Fatalf("observe-only: %d %s", rec.Code, rec.Body)
 	}
+
 	repo.LocalRuns = true
 	body, _ = json.Marshal(repo)
 	if rec := f.do(t, "PUT", "/api/repos/"+repo.ID, string(body), nil); rec.Code != 200 {
@@ -188,5 +189,26 @@ func runLocalRegistrationTest(t *testing.T, f *fixture, path string) {
 	}
 	if rec := f.do(t, "GET", "/api/tasks/"+created.ID+"/execution", "", nil); rec.Code != 200 {
 		t.Fatalf("execution: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestNewTasksRequireAReviewerAndPreviewResolvedModels(t *testing.T) {
+	f, s, repo := localFixture(t)
+	for _, reviewer := range []string{"", "Author-Model", strings.Repeat("x", 201)} {
+		body, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Example", Model: "author-model", ReviewModel: reviewer})
+		for _, path := range []string{"/api/tasks/preview", "/api/tasks"} {
+			if rec := f.do(t, "POST", path, string(body), nil); rec.Code != 400 {
+				t.Fatalf("invalid reviewer %q accepted: %d %s", reviewer, rec.Code, rec.Body)
+			}
+		}
+	}
+	repo.Model, repo.ReviewModel = "author-model", "review-model"
+	if _, err := s.SaveRepository(repo); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Example"})
+	rec := f.do(t, "POST", "/api/tasks/preview", string(body), nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"review_model":"review-model"`) || !strings.Contains(rec.Body.String(), `"model":"author-model"`) {
+		t.Fatalf("model defaults missing: %d %s", rec.Code, rec.Body)
 	}
 }
