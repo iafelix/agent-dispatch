@@ -4,7 +4,7 @@ import { createApi } from './api'
 import { fakeFetch } from './fake-server'
 import { NewTask } from './NewTask'
 
-const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true }
+const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true, publish: false }
 const input = { repo_id: 'r1', title: 'Small change', description: 'Write feature.txt', model: '', review_model: 'review-model' }
 
 it('previews a local task before creating it and opening the result', async () => {
@@ -29,7 +29,7 @@ it('previews a local task before creating it and opening the result', async () =
 it('requires explicit local-run consent when registering a repository', async () => {
   const fetchFn = fakeFetch({
     'GET /api/repos': { body: [] },
-    'POST /api/repos': { body: { ...repo, local_runs: false } },
+    'POST /api/repos': { body: { ...repo, local_runs: false, publish: false } },
   })
   const changed = vi.fn()
   render(<NewTask api={createApi('t', fetchFn)} refreshKey={0} onChanged={changed} onCreated={vi.fn()} />)

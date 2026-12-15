@@ -15,6 +15,7 @@ import (
 	"github.com/iafelix/agent-dispatch/internal/budget"
 	"github.com/iafelix/agent-dispatch/internal/flow"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
+	"github.com/iafelix/agent-dispatch/internal/publish"
 	"github.com/iafelix/agent-dispatch/internal/runs"
 	"github.com/iafelix/agent-dispatch/internal/scheduler"
 	"github.com/iafelix/agent-dispatch/internal/webui"
@@ -95,6 +96,7 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	server.Worktrees = manager
 	ctx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
+	server.Publisher = publish.New(ctx, s, pipe, manager)
 	srv := &http.Server{
 		Handler: server.Handler(),
 		// Long-lived event streams must end before graceful shutdown can finish.
@@ -139,6 +141,8 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 		err = <-shutdownResult
 	}
 	stopWorker()
+	stopServing()
+	server.Publisher.Wait()
 	return errors.Join(err, <-workerResult)
 }
 
