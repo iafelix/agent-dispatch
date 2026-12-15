@@ -19,7 +19,12 @@ const goodReview = `{"summary":"Checked the approved design","findings":[{"sever
 
 func reviewEnv(t *testing.T, answer, model string) (*Service, string, string) {
 	t.Helper()
-	service, id, _ := localEnv(t)
+	service, id, repo := localEnv(t)
+	repo.Roles.Review.Name = "Auditor"
+	repo.Roles.Review.Prompt = "Check edge cases."
+	if _, err := service.Store.SaveRepository(repo); err != nil {
+		t.Fatal(err)
+	}
 	record := filepath.Join(t.TempDir(), "review-args")
 	agent := filepath.Join(filepath.Dir(record), "agent")
 	event := mustJSON(map[string]any{"type": "assistant.message", "data": map[string]string{"content": answer, "phase": "final_answer"}})
@@ -81,7 +86,7 @@ func TestIndependentReviewWaitsForCodeApprovalAndHumanDecision(t *testing.T) {
 		t.Fatalf("review auto-advanced: %s %v", state, err)
 	}
 	args, err := os.ReadFile(record)
-	if err != nil || !strings.Contains(string(args), "--available-tools=") || !strings.Contains(string(args), "--deny-tool=shell") || !strings.Contains(string(args), "+done") || !strings.Contains(string(args), "verify_ok") {
+	if err != nil || !strings.Contains(string(args), "--available-tools=") || !strings.Contains(string(args), "--deny-tool=shell") || !strings.Contains(string(args), "+done") || !strings.Contains(string(args), "verify_ok") || !strings.Contains(string(args), "Auditor") || !strings.Contains(string(args), "Check edge cases.") {
 		t.Fatalf("missing constrained review context: %s %v", args, err)
 	}
 	if ran, err := service.Step(context.Background()); ran || err != nil {

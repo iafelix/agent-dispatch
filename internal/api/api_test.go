@@ -163,6 +163,17 @@ func TestGetTaskReturnsTheTaskAndItsVersions(t *testing.T) {
 	}
 }
 
+func TestGetTaskReportsMissingLocalRepositoryMetadata(t *testing.T) {
+	f := newFixture(t)
+	server := New(f.pipe, testToken)
+	server.LocalStore = &store.Store{DB: f.db}
+	f.h = server.Handler()
+	rec := f.do(t, "GET", "/api/tasks/"+f.task, "", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing repository metadata: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestVersionActorIsAvailableInTheApprovalsAPI(t *testing.T) {
 	f := newFixture(t)
 	f.pipe.AddVersionBy(f.task, pipeline.StageDesign, pipeline.ActorMimir, `{}`)

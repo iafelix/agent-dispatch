@@ -9,6 +9,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 button[aria-pressed='true'] { background: var(--ad-primary); color: var(--ad-bg); border-color: var(--ad-primary); }
 input, textarea { width: 100%; background: var(--ad-surface); color: var(--ad-text); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.5rem; font: inherit; }
 select { width: 100%; background: var(--ad-surface); color: var(--ad-text); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.5rem; font: inherit; }
+fieldset { margin: 1rem 0; padding: 1rem; border: 1px solid var(--ad-border); border-radius: 6px; }
+legend { padding: 0 0.35rem; color: var(--ad-text-secondary); font-weight: 600; }
 select:focus-visible { outline: 2px solid var(--ad-primary); outline-offset: 2px; }
 input[type='checkbox'] { width: auto; }
 .task-description { white-space: pre-wrap; }

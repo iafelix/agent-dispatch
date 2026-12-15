@@ -136,8 +136,9 @@ A known class of bug: placeholder text such as `{id}` in agent output gets rende
 ## Roles and theming
 
 Roles
-- A role is configuration: name, avatar, role prompt, model, stage, allowed tools and permissions. Go maps stages to roles, and nothing in the engine depends on a role name.
-- The default set is Norse:
+- The active workflow has per-repository design, code, and review role settings: display name, avatar, model, and additional prompt instructions. The New task repository manager edits and previews them. Legacy repository model settings seed these roles when loading older registrations.
+- Go keeps stage assignments, tool allowlists, permission boundaries, and approval gates fixed. Role names and avatars change presentation; role models and additional instructions are applied to that stage's run. A task may override the design/code model together and override its reviewer model.
+- The planned Norse team is:
   - Odin (CTO): orchestrates, sizes and plans, and owns the task until it is merged.
   - Freya (product manager): intake, requirements, acceptance criteria and the ADO card drafts.
   - Mimir (architect): design per task.
@@ -148,12 +149,13 @@ Roles
   - Heimdall (security): optional risk gate.
   - Fenrir (CEO): a human-facing summary role for priorities, budget and the pending-approvals digest. It never touches code or trackers.
 - Heimdall is an optional gate that Go triggers from deterministic risk signals: auth, exec or shell, network, file permissions and dependency changes. It is never an agent-to-agent call.
-- Role prompts are plain text files embedded in the binary and overridable per repo. Prompts are written for this app, not copied from another tool.
+- Stage prompts are assembled by Go. Repository instructions are supplemental text editable in the UI and cannot grant tools or change the approval workflow.
+- Only the Mimir design role, the generic code role, and Tyr review role currently run. The other roles above are planned and their artwork is available, but their behavior is not wired into the task pipeline yet.
 
 Theming
 - The UI uses design tokens as CSS variables (colors, radius, type, spacing) and a theme is one CSS file plus an avatar set. The default `norse` theme is an adapted version of an existing theme, rewritten against this UI's own markup.
 - The emblem (`emblem.png`) is the brand mark for the header and the login screen. The favicon is the three-triangle mark from the emblem, redrawn as a simple SVG.
-- The inbox and stage view show each output's persisted actor. Design runs as Mimir; code runs as the generic Coder until role-specific code execution is configured. Intake is user-provided and independent review runs as Tyr. Legacy verification summaries remain system-generated; outputs with no actor remain labeled Unknown rather than guessing.
+- The inbox and stage view show each output's persisted actor using the role name and avatar configured for its repository. Design, code, and review outputs retain stable actor IDs; intake is user-provided and legacy verification summaries remain system-generated. Outputs with no actor remain labeled Unknown rather than guessing.
 - Assets are small, optimized and embedded in the binary. Before bundling, confirm each avatar and emblem is owned or licensed for publication, and record the source in `assets/README.md`. Generated images are used only if their terms allow it. Assets carry neutral file names.
 - Themes are never able to hide approval controls or change their meaning: a test checks that gates stay visible and contrast stays above the accessibility minimum.
 
@@ -175,7 +177,7 @@ Every stage output that Go consumes is JSON with a versioned schema: intake (goa
 
 ## Repository config
 
-Per-repository settings live in the store and are edited through UI controls, not a separate configuration file. Local execution currently stores the registered checkout, base branch, model, verification arguments, and explicit permission. Later tracker settings cover project, branch flow, allowed git identity, required CI checks, merge method, and a Sonar project key. Every task and run carries a repo ID from the first migration, so multi-repo work needs no schema change later.
+Per-repository settings live in the store and are edited through UI controls, not a separate configuration file. Local execution stores the registered checkout, base branch, workflow roles, verification arguments, and explicit permissions to run agents and publish pull requests. Later tracker settings cover project, branch flow, allowed git identity, required CI checks, merge method, and a Sonar project key. Every task and run carries a repo ID from the first migration, so multi-repo work needs no schema change later.
 
 ## Cost and usage accuracy
 

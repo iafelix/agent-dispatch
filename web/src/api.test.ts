@@ -1,9 +1,10 @@
 import { ApiError, createApi } from './api'
 import { fakeFetch } from './fake-server'
+import { defaultRoles } from './roles'
 
 describe('createApi', () => {
   it('synchronizes local registration, preview, creation, execution, and retry contracts', async () => {
-    const repo = { id: '', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true, publish: false }
+    const repo = { id: '', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', roles: defaultRoles, verify: ['true'], local_runs: true, publish: false }
     const input = { repo_id: 'r1', title: 'Example', description: '', model: '', review_model: 'review-model' }
     const api = createApi('t', fakeFetch({
       'GET /api/repos': { body: [repo] },

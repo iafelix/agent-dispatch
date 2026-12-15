@@ -4,11 +4,13 @@ import App, { TOKEN_KEY } from './App'
 import { fakeFetch } from './fake-server'
 import { diffResult, task, version } from './fixtures'
 import type { ServerEvent } from './sse'
+import { defaultRoles } from './roles'
 
 vi.mock('./sse', () => ({ streamEvents: vi.fn(() => new Promise(() => {})) }))
 import { streamEvents } from './sse'
 
 const routes = () => ({
+  'GET /api/repos': { body: [] },
   'GET /api/approvals': { body: [version()] },
   'GET /api/tasks': { body: [task()] },
   'GET /api/tasks/t1': { body: { task: task(), versions: [version()] } },
@@ -26,7 +28,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('App', () => {
   it('creates a previewed task and opens its execution details', async () => {
     sessionStorage.setItem(TOKEN_KEY, 'stored')
-    const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true, publish: false }
+    const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', roles: defaultRoles, verify: ['true'], local_runs: true, publish: false }
     const input = { repo_id: 'r1', title: 'New example', description: '', model: '', review_model: 'review-model' }
     stubFetch({
       'GET /api/repos': { body: [repo] },

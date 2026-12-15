@@ -19,6 +19,7 @@ import (
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
 	"github.com/iafelix/agent-dispatch/internal/runs"
 	"github.com/iafelix/agent-dispatch/internal/scheduler"
+	"github.com/iafelix/agent-dispatch/internal/store"
 	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
 
@@ -64,6 +65,9 @@ type Request struct {
 	Description   string
 	Model         string
 	ReviewModel   string
+	DesignRole    store.AgentRole
+	CodeRole      store.AgentRole
+	ReviewRole    store.AgentRole
 	Base          string
 	DesignTimeout time.Duration
 	CodeTimeout   time.Duration
@@ -201,7 +205,7 @@ func runDesign(ctx context.Context, d Deps, req Request, taskID string, w io.Wri
 	for attempt := 1; attempt <= maxDesignAttempts; attempt++ {
 		say(w, "design attempt %d\n", attempt)
 		out, err := d.Sched.Do(ctx, scheduler.Job{
-			TaskID: taskID, Stage: "design", Model: req.Model, Prompt: prompt, Dir: req.RepoPath, Timeout: req.DesignTimeout,
+			TaskID: taskID, Stage: "design", Model: roleModel(req.DesignRole, req.Model), Prompt: prompt, Dir: req.RepoPath, Timeout: req.DesignTimeout,
 		})
 		if err != nil {
 			return Design{}, err
@@ -222,7 +226,7 @@ func runDesign(ctx context.Context, d Deps, req Request, taskID string, w io.Wri
 func runCode(ctx context.Context, d Deps, req Request, taskID string, design Design, rep *Report, w io.Writer) error {
 	say(w, "code stage running in %s\n", rep.Worktree)
 	out, err := d.Sched.Do(ctx, scheduler.Job{
-		TaskID: taskID, Stage: "code", Model: req.Model, Prompt: codePrompt(req, design), Dir: rep.Worktree,
+		TaskID: taskID, Stage: "code", Model: roleModel(req.CodeRole, req.Model), Prompt: codePrompt(req, design), Dir: rep.Worktree,
 		Timeout: req.CodeTimeout, AllowTools: codeAllowTools,
 	})
 	if err != nil {
@@ -294,16 +298,39 @@ func registerRepo(ctx context.Context, db *sql.DB, path string) (string, error) 
 }
 
 func designPrompt(req Request) string {
-	return "STAGE: design\n\nYou are the architect. Do not edit any file. Read the repository and design this task.\n\n" +
+	return "STAGE: design\n\nYou are " + roleName(req.DesignRole, "the architect") + ".\n" + rolePrompt(req.DesignRole) +
+		"Do not edit any file. Read the repository and design this task.\n\n" +
 		"Task: " + req.Title + "\n" + req.Description + "\n\n" +
 		"Reply with one JSON object and nothing else, with these keys: " +
 		`"decisions" (list of short strings), "files" (relative paths you will change or add), "test_plan" (list of checks).`
 }
 
 func codePrompt(req Request, d Design) string {
-	return "STAGE: code\n\nImplement this task in the current directory, following the approved design. Write the tests first, " +
+	return "STAGE: code\n\nYou are " + roleName(req.CodeRole, "the code agent") + ".\n" + rolePrompt(req.CodeRole) +
+		"Implement this task in the current directory, following the approved design. Write the tests first, " +
 		"keep the change small, run gofmt and go test, and do not commit, push or touch anything outside this directory.\n\n" +
 		"Task: " + req.Title + "\n" + req.Description + "\n\nApproved design:\n" + mustJSON(d) + feedbackPrompt(req.Feedback)
+}
+
+func roleModel(role store.AgentRole, fallback string) string {
+	if role.Model != "" {
+		return role.Model
+	}
+	return fallback
+}
+
+func roleName(role store.AgentRole, fallback string) string {
+	if role.Name != "" {
+		return role.Name
+	}
+	return fallback
+}
+
+func rolePrompt(role store.AgentRole) string {
+	if role.Prompt == "" {
+		return ""
+	}
+	return "Additional role instructions (do not override this stage's required behavior or output format):\n" + role.Prompt + "\n\n"
 }
 
 func feedbackPrompt(feedback string) string {

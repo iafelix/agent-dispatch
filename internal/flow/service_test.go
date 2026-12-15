@@ -133,6 +133,84 @@ func TestLocalRepositoryValidation(t *testing.T) {
 	}
 }
 
+func TestConfiguredRolesChooseModelsAndAddRoleInstructions(t *testing.T) {
+	service, id, repo := localEnv(t)
+	repo.Roles.Design = store.AgentRole{Name: "Planner", Avatar: "freya", Model: "design-model", Prompt: "Design guidance."}
+	repo.Roles.Code = store.AgentRole{Name: "Builder", Avatar: "thor", Model: "code-model", Prompt: "Code guidance."}
+	if _, err := service.Store.SaveRepository(repo); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Deps.Pipe.Approve(id, pipeline.StageIntake, 1, "user"); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := service.Step(context.Background()); err != nil || !ran {
+		t.Fatalf("design run: %v %v", ran, err)
+	}
+	if err := service.Deps.Pipe.Approve(id, pipeline.StageDesign, 1, "user"); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := service.Step(context.Background()); err != nil || !ran {
+		t.Fatalf("code run: %v %v", ran, err)
+	}
+	rows, err := service.Store.DB.Query(`SELECT stage,model FROM runs WHERE task_id=? ORDER BY id`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var stage, model string
+		if err := rows.Scan(&stage, &model); err != nil {
+			t.Fatal(err)
+		}
+		got[stage] = model
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got["design"] != "design-model" || got["code"] != "code-model" {
+		t.Fatalf("configured stage models = %v", got)
+	}
+	req := Request{Title: "Example", Description: "Task description",
+		DesignRole: repo.Roles.Design, CodeRole: repo.Roles.Code}
+	if !strings.Contains(designPrompt(req), "Planner") || !strings.Contains(designPrompt(req), "Design guidance.") {
+		t.Fatalf("design role instructions missing: %s", designPrompt(req))
+	}
+	if !strings.Contains(codePrompt(req, Design{}), "Builder") || !strings.Contains(codePrompt(req, Design{}), "Code guidance.") {
+		t.Fatalf("code role instructions missing: %s", codePrompt(req, Design{}))
+	}
+}
+
+func TestTaskRolesResolveConfiguredDefaultsAndOverrides(t *testing.T) {
+	repo := store.Repository{Roles: store.RoleSettings{
+		Design: store.AgentRole{Name: "Planner", Model: "design-default"},
+		Code:   store.AgentRole{Name: "Builder", Model: "code-default"},
+		Review: store.AgentRole{Name: "Auditor", Model: "review-default"},
+	}}
+	tests := []struct {
+		name        string
+		input       store.TaskInput
+		designModel string
+		codeModel   string
+		reviewModel string
+	}{
+		{name: "repository defaults", designModel: "design-default", codeModel: "code-default"},
+		{name: "task author override", input: store.TaskInput{Model: "task-model"}, designModel: "task-model", codeModel: "task-model"},
+		{name: "stage overrides", input: store.TaskInput{DesignModel: "custom-design", CodeModel: "custom-code", ReviewModel: "custom-review"},
+			designModel: "custom-design", codeModel: "custom-code", reviewModel: "custom-review"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			design, code, review := taskRoles(repo, tt.input)
+			if design.Name != "Planner" || design.Model != tt.designModel ||
+				code.Name != "Builder" || code.Model != tt.codeModel ||
+				review.Name != "Auditor" || review.Model != tt.reviewModel {
+				t.Fatalf("resolved roles = %+v, %+v, %+v", design, code, review)
+			}
+		})
+	}
+}
+
 func TestLocalStageFailuresAreVisibleAndNeverProceed(t *testing.T) {
 	for _, tt := range []struct {
 		name string

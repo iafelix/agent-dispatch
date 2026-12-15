@@ -15,14 +15,15 @@ var (
 
 // Repository is an explicit opt-in for local work, not permission for tracker writes.
 type Repository struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Path        string   `json:"path"`
-	Base        string   `json:"base"`
-	Model       string   `json:"model"`
-	ReviewModel string   `json:"review_model"`
-	Verify      []string `json:"verify"`
-	LocalRuns   bool     `json:"local_runs"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Path        string       `json:"path"`
+	Base        string       `json:"base"`
+	Model       string       `json:"model"`
+	ReviewModel string       `json:"review_model"`
+	Roles       RoleSettings `json:"roles"`
+	Verify      []string     `json:"verify"`
+	LocalRuns   bool         `json:"local_runs"`
 	// Publish lets Go push task branches and open pull requests after approval; it is off by default.
 	Publish bool `json:"publish"`
 }
@@ -33,6 +34,8 @@ type TaskInput struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	Model       string `json:"model"`
+	DesignModel string `json:"design_model,omitempty"`
+	CodeModel   string `json:"code_model,omitempty"`
 	ReviewModel string `json:"review_model"`
 }
 
@@ -59,6 +62,12 @@ func (s *Store) SaveRepository(repo Repository) (Repository, error) {
 	if strings.TrimSpace(repo.Name) == "" || repo.Path == "" || repo.Base == "" || len(repo.Verify) == 0 {
 		return Repository{}, ErrInvalidInput
 	}
+	repo = normalizeRepositoryRoles(repo)
+	if err := validateRoleSettings(repo.Roles); err != nil {
+		return Repository{}, err
+	}
+	repo.Model = repo.Roles.Code.Model
+	repo.ReviewModel = repo.Roles.Review.Model
 	body, _ := json.Marshal(repo)
 	err := s.DB.QueryRow(
 		`INSERT INTO repos(id,name,config)
@@ -87,6 +96,7 @@ func (s *Store) repositories(query string, args ...any) ([]Repository, error) {
 		}
 		err := json.Unmarshal([]byte(body), &repo)
 		repo.ID, repo.Name = id, name
+		repo = normalizeRepositoryRoles(repo)
 		return repo, err
 	}, query, args...)
 }

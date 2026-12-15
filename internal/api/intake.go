@@ -60,7 +60,9 @@ func (s *Server) taskInput(w http.ResponseWriter, r *http.Request) (store.TaskIn
 		return input, store.Repository{}, false
 	}
 	input.Title, input.Description, input.Model = strings.TrimSpace(input.Title), strings.TrimSpace(input.Description), strings.TrimSpace(input.Model)
-	if input.Title == "" || len(input.Title) > maxTaskTitle || len(input.Description) > maxTaskDescription || len(input.Model) > maxModelName {
+	input.DesignModel, input.CodeModel = strings.TrimSpace(input.DesignModel), strings.TrimSpace(input.CodeModel)
+	if input.Title == "" || len(input.Title) > maxTaskTitle || len(input.Description) > maxTaskDescription ||
+		len(input.Model) > maxModelName || len(input.DesignModel) > maxModelName || len(input.CodeModel) > maxModelName {
 		fail(w, http.StatusBadRequest, "title is required; title, description, or model exceeds its size limit")
 		return input, store.Repository{}, false
 	}
@@ -73,14 +75,22 @@ func (s *Server) taskInput(w http.ResponseWriter, r *http.Request) (store.TaskIn
 		fail(w, http.StatusBadRequest, "enable local agent runs for this registered repository first")
 		return input, repo, false
 	}
-	if input.Model == "" {
-		input.Model = strings.TrimSpace(repo.Model)
+	if input.Model != "" {
+		input.DesignModel, input.CodeModel = input.Model, input.Model
+	} else {
+		if input.DesignModel == "" {
+			input.DesignModel = repo.Roles.Design.Model
+		}
+		if input.CodeModel == "" {
+			input.CodeModel = repo.Roles.Code.Model
+		}
 	}
 	input.ReviewModel = strings.TrimSpace(input.ReviewModel)
 	if input.ReviewModel == "" {
-		input.ReviewModel = strings.TrimSpace(repo.ReviewModel)
+		input.ReviewModel = repo.Roles.Review.Model
 	}
-	if input.ReviewModel == "" || len(input.ReviewModel) > maxModelName || len(input.Model) > maxModelName || strings.EqualFold(input.Model, input.ReviewModel) {
+	if input.ReviewModel == "" || len(input.ReviewModel) > maxModelName ||
+		strings.EqualFold(input.CodeModel, input.ReviewModel) {
 		fail(w, http.StatusBadRequest, "a reviewer model different from the author is required; model names must not exceed 200 bytes")
 		return input, repo, false
 	}
