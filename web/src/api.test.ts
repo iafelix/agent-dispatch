@@ -2,6 +2,27 @@ import { ApiError, createApi } from './api'
 import { fakeFetch } from './fake-server'
 
 describe('createApi', () => {
+  it('synchronizes local registration, preview, creation, execution, and retry contracts', async () => {
+    const repo = { id: '', name: 'example', path: '/example/repo', base: 'main', model: '', verify: ['true'], local_runs: true }
+    const input = { repo_id: 'r1', title: 'Example', description: '', model: '' }
+    const api = createApi('t', fakeFetch({
+      'GET /api/repos': { body: [repo] },
+      'POST /api/repos': { body: { ...repo, id: 'r/1' } },
+      'PUT /api/repos/r%2F1': { body: { ...repo, id: 'r/1' } },
+      'POST /api/tasks/preview': { body: { input, repository: repo } },
+      'POST /api/tasks': { body: { id: 't/1' } },
+      'GET /api/tasks/t%2F1/execution': { body: { execution: { status: 'waiting' } } },
+      'POST /api/tasks/t%2F1/retry': { body: {} },
+    }))
+    expect(await api.repositories()).toHaveLength(1)
+    const saved = await api.saveRepository(repo)
+    expect(saved.id).toBe('r/1')
+    await api.saveRepository(saved)
+    expect((await api.previewTask(input)).input).toEqual(input)
+    expect(await api.createTask(input)).toEqual({ id: 't/1' })
+    await api.execution('t/1')
+    await api.retryTask('t/1')
+  })
   it('sends the bearer token and no content type on a GET', async () => {
     const fetchFn = fakeFetch({ 'GET /api/tasks': { body: [] } })
     await createApi('tok', fetchFn).tasks()

@@ -37,6 +37,16 @@ A work request is the unit the user submits. Tasks come out of it. Every stage e
 
 Small tasks skip the architect stage unless it is enabled. A `large` task gets a planner pass first.
 
+### Current local UI execution
+
+The implemented local slice starts with a user-written intake, always runs design, and then runs code on the approved design. Repository registration and task creation both have UI previews and explicit confirmation. Registrations live in `repos.config`; their local-run permission is off by default and independent of tracker-write permission. Path, local base branch, default model, verification argument array, and local-run permission are editable in the UI. Git validation and verification invoke argument arrays directly, not shell strings.
+
+Migration `0007_local_requests.sql` stores the execution cursor in `task_requests`. Go atomically claims a waiting stage only against fresh approved intake/design versions and an enabled registration, commits, then invokes the existing scheduler without holding a database lock. The claim pins the original task repository and input versions. During execution, approval/output mutations and changes to that repository's configuration are refused. Revised intake or requested design changes cause a fresh design after intake approval.
+
+The server runs one stage at a time with the existing run-count cap and stage timeouts. Failed stages stay visible until explicit retry; interrupted requests are recovered on boot, and recorded worktrees are retained and reused. Fatal worker or persistence errors stop the server visibly. Task execution events refresh the UI, which shows reported tokens and credits and labels estimated usage.
+
+Code runs in its task worktree and produces a deterministic verification/files summary at the review gate. This slice does not yet run an independent review model or implement PR creation, pushes, merges, tracker writes, or automatic worktree cleanup. These remain later stages of the full pipeline above.
+
 ## Sizing
 
 - On import, Go scores the task from deterministic signals: story points, acceptance criteria count, linked repos or PRs, text cues, and past failures on similar cards.
@@ -159,7 +169,7 @@ Every stage output that Go consumes is JSON with a versioned schema: intake (goa
 
 ## Repository config
 
-A per-repo config file records: tracker type and project, default branch, branch flow (for example development, staging, main, or none), allowed git identity, test, lint and build commands, required CI check names, merge method and a Sonar project key if any. Every task and run carries a repo ID from the first migration, so multi-repo work needs no schema change later.
+Per-repository settings live in the store and are edited through UI controls, not a separate configuration file. Local execution currently stores the registered checkout, base branch, model, verification arguments, and explicit permission. Later tracker settings cover project, branch flow, allowed git identity, required CI checks, merge method, and a Sonar project key. Every task and run carries a repo ID from the first migration, so multi-repo work needs no schema change later.
 
 ## Cost and usage accuracy
 

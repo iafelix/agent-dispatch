@@ -24,6 +24,29 @@ function stubFetch(extra: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('App', () => {
+  it('creates a previewed task and opens its execution details', async () => {
+    sessionStorage.setItem(TOKEN_KEY, 'stored')
+    const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', verify: ['true'], local_runs: true }
+    const input = { repo_id: 'r1', title: 'New example', description: '', model: '' }
+    stubFetch({
+      'GET /api/repos': { body: [repo] },
+      'POST /api/tasks/preview': { body: { input, repository: repo } },
+      'POST /api/tasks': { body: { id: 't1' } },
+      'GET /api/tasks/t1': { body: { task: { ...task(), managed: true }, versions: [version()] } },
+      'GET /api/tasks/t1/execution': { body: { execution: { status: 'failed', stage: 'design', error: 'Agent unavailable' }, totals: { runs: 1, tokens: 0, nano_aiu: 0, estimated: false } } },
+      'POST /api/tasks/t1/retry': { body: {} },
+    })
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await screen.findByRole('option', { name: 'example' })
+    await userEvent.selectOptions(screen.getByLabelText('Repository'), 'r1')
+    await userEvent.type(screen.getByLabelText('Task title'), input.title)
+    await userEvent.click(screen.getByRole('button', { name: 'Preview task' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Create local task' }))
+    expect(await screen.findByRole('heading', { name: 'Add example feature' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry stage' }))
+    expect(await screen.findByText(/Execution: failed/)).toBeInTheDocument()
+  })
   it('asks for the token first and keeps it for this tab only', async () => {
     stubFetch()
     render(<App />)

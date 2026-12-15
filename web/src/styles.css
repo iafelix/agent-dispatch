@@ -8,6 +8,10 @@ button:hover { border-color: var(--ad-primary); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--ad-primary); outline-offset: 2px; }
 button[aria-pressed='true'] { background: var(--ad-primary); color: var(--ad-bg); border-color: var(--ad-primary); }
 input, textarea { width: 100%; background: var(--ad-surface); color: var(--ad-text); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.5rem; font: inherit; }
+select { width: 100%; background: var(--ad-surface); color: var(--ad-text); border: 1px solid var(--ad-border); border-radius: 6px; padding: 0.5rem; font: inherit; }
+select:focus-visible { outline: 2px solid var(--ad-primary); outline-offset: 2px; }
+input[type='checkbox'] { width: auto; }
+.task-description { white-space: pre-wrap; }
 textarea { font-family: ui-monospace, monospace; }
 label { display: block; margin: 0.75rem 0 0.25rem; color: var(--ad-text-secondary); }
 .gate { max-width: 24rem; margin: 10vh auto; padding: 1.5rem; background: var(--ad-surface); border: 1px solid var(--ad-border); border-radius: 10px; }

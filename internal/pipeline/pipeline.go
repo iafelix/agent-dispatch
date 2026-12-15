@@ -61,6 +61,7 @@ var (
 	ErrRevisionCap       = errors.New("automatic revisions are capped; edit the output by hand")
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrNotFound          = errors.New("not found")
+	ErrExecuting         = errors.New("a task stage is executing")
 )
 
 // MaxRevisions is how many times changes can be requested on one stage before the user must edit by hand.
@@ -286,7 +287,8 @@ type TaskRow struct {
 	State     State  `json:"state"`
 	CreatedAt string `json:"created_at"`
 	// Branch is the task branch once a worktree exists. The worktree path stays on the server.
-	Branch string `json:"branch,omitempty"`
+	Branch  string `json:"branch,omitempty"`
+	Managed bool   `json:"managed,omitempty"`
 }
 
 // VersionRow is one stored stage output.
@@ -313,9 +315,9 @@ type VersionRow struct {
 func (p *Pipeline) ListTasks() ([]TaskRow, error) {
 	return store.Collect(p.db, func(r *sql.Rows) (TaskRow, error) {
 		var t TaskRow
-		err := r.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt, &t.Branch)
+		err := r.Scan(&t.ID, &t.RepoID, &t.Title, &t.State, &t.CreatedAt, &t.Branch, &t.Managed)
 		return t, err
-	}, `SELECT id, repo_id, title, state, created_at, COALESCE(branch, '') FROM tasks ORDER BY created_at DESC, rowid DESC`)
+	}, `SELECT id, repo_id, title, state, created_at, COALESCE(branch, ''), EXISTS(SELECT 1 FROM task_requests WHERE task_id=tasks.id) FROM tasks ORDER BY created_at DESC, rowid DESC`)
 }
 
 const versionColumns = `task_id, stage, version, output, COALESCE(actor, ''), stale, COALESCE(approved_by, ''), COALESCE(approved_at, ''), created_at,
@@ -367,6 +369,13 @@ func (v versionState) resolved() bool { return v.rejected || v.sentBack }
 // currentVersion checks that version is the latest, fresh one and says whether it was already
 // rejected or sent back. It returns ErrConflict, ErrStale or nil.
 func currentVersion(tx *sql.Tx, taskID string, stage Stage, version int) (versionState, error) {
+	var running int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM task_requests WHERE task_id=? AND status='running'`, taskID).Scan(&running); err != nil {
+		return versionState{}, err
+	}
+	if running != 0 {
+		return versionState{}, ErrExecuting
+	}
 	var stale, rejected, sentBack, latest int
 	err := tx.QueryRow(
 		`SELECT stale, rejected_at IS NOT NULL, changes_comment IS NOT NULL,
