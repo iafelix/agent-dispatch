@@ -4,6 +4,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -187,7 +188,7 @@ func usageOf(usageFile string, job Job, res engine.Result) (runs.Usage, []string
 			Estimated: true,
 		}, nil
 	}
-	out := runs.Usage{NanoAIU: u.NanoAIU, PremiumRequests: int64(u.PremiumRequests)}
+	out := runs.Usage{NanoAIU: u.NanoAIU, PremiumRequests: int64(math.Ceil(u.PremiumRequests))}
 	models := make([]string, 0, len(u.Models))
 	for name, m := range u.Models {
 		models = append(models, name)

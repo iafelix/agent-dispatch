@@ -101,6 +101,21 @@ func TestParseCopilotUsage(t *testing.T) {
 	}
 }
 
+func TestParseCopilotUsageAcceptsAFractionalPremiumCost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.json")
+	data := `{"totalPremiumRequestCost":0.33,"totalNanoAiu":7,"modelMetrics":{"example-model":{"usage":{"inputTokens":3}}}}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u, err := ParseCopilotUsage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.PremiumRequests != 0.33 || u.Models["example-model"].InputTokens != 3 {
+		t.Fatalf("usage = %+v", u)
+	}
+}
+
 func TestParseCopilotUsageErrors(t *testing.T) {
 	if _, err := ParseCopilotUsage(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Fatal("expected error for a missing file")

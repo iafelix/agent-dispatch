@@ -74,7 +74,7 @@ type ModelUsage struct {
 
 // CopilotUsage is the final usage a Copilot run reports.
 type CopilotUsage struct {
-	PremiumRequests int
+	PremiumRequests float64
 	NanoAIU         int64
 	Models          map[string]ModelUsage
 }
@@ -95,8 +95,8 @@ func ParseCopilotUsage(path string) (CopilotUsage, error) {
 		return CopilotUsage{}, err
 	}
 	var raw struct {
-		PremiumRequests int   `json:"totalPremiumRequestCost"`
-		NanoAIU         int64 `json:"totalNanoAiu"`
+		PremiumRequests float64 `json:"totalPremiumRequestCost"`
+		NanoAIU         int64   `json:"totalNanoAiu"`
 		ModelMetrics    map[string]struct {
 			Usage ModelUsage `json:"usage"`
 		} `json:"modelMetrics"`
