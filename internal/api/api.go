@@ -23,6 +23,7 @@ import (
 
 	"github.com/iafelix/agent-dispatch/internal/diff"
 	"github.com/iafelix/agent-dispatch/internal/pipeline"
+	"github.com/iafelix/agent-dispatch/internal/publish"
 	"github.com/iafelix/agent-dispatch/internal/store"
 	"github.com/iafelix/agent-dispatch/internal/worktree"
 )
@@ -57,6 +58,8 @@ type Server struct {
 	LocalStore *store.Store
 	// Worktrees produces the code diff of a task. When nil, task diffs are not available.
 	Worktrees Differ
+	// Publisher pushes approved task branches and opens pull requests. When nil, publishing is unavailable.
+	Publisher *publish.Publisher
 	// UI is the built web UI. When nil, nothing is served outside /api.
 	UI fs.FS
 	// PollInterval is how often the event stream looks for new changes.
@@ -81,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/repos/{id}", s.saveRepository)
 	api.HandleFunc("GET /api/tasks/{id}/execution", s.taskExecution)
 	api.HandleFunc("POST /api/tasks/{id}/retry", s.retryTask)
+	api.HandleFunc("GET /api/tasks/{id}/publish", s.previewPublish)
+	api.HandleFunc("POST /api/tasks/{id}/publish", s.publish)
 	api.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	api.HandleFunc("GET /api/approvals", s.listApprovals)
 	api.HandleFunc("GET /api/tasks/{id}/diff", s.taskDiff)

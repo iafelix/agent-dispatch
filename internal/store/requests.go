@@ -23,6 +23,8 @@ type Repository struct {
 	ReviewModel string   `json:"review_model"`
 	Verify      []string `json:"verify"`
 	LocalRuns   bool     `json:"local_runs"`
+	// Publish lets Go push task branches and open pull requests after approval; it is off by default.
+	Publish bool `json:"publish"`
 }
 
 // TaskInput is previewed by the user before it is persisted as intake output.
@@ -192,6 +194,9 @@ func (s *Store) Execution(id string) (Execution, error) {
 
 // RecoverRequests preserves worktrees and requires a deliberate retry after a stopped run.
 func (s *Store) RecoverRequests() error {
+	if _, err := s.DB.Exec(`UPDATE publications SET status='failed',error='Server stopped while publishing; publishing again adopts any pull request that was already created.' WHERE status='running'`); err != nil {
+		return err
+	}
 	_, err := s.DB.Exec(`UPDATE task_requests SET status='interrupted',error='Server stopped during execution; review the worktree before retrying.' WHERE status='running'`)
 	return err
 }

@@ -3,6 +3,7 @@ import type { Api, Stage } from './api'
 import { CodeChanges } from './CodeChanges'
 import { useLoad } from './useLoad'
 import { ExecutionSummary } from './ExecutionSummary'
+import { PublishPanel } from './PublishPanel'
 
 interface Props {
   api: Api
@@ -27,6 +28,7 @@ export function TaskDetail({ api, taskId, refreshKey, onSelect }: Props) {
           <p className="hint">Branch: {detail.data.task.branch}</p>
           <button type="button" aria-expanded={showCode} onClick={() => setShowCode(!showCode)}>Code changes</button>
           {showCode && <CodeChanges api={api} taskId={taskId} refreshKey={refreshKey} />}
+          {detail.data.task.managed && <PublishPanel api={api} taskId={taskId} refreshKey={refreshKey} />}
         </>
       )}
       {detail.data.versions.length === 0 && <p className="empty">No stage output yet.</p>}

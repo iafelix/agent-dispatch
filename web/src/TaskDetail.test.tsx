@@ -5,9 +5,10 @@ import { fakeFetch } from './fake-server'
 import { task, version } from './fixtures'
 import { TaskDetail } from './TaskDetail'
 
-const apiWith = (versions: ReturnType<typeof version>[], branch?: string) =>
+const apiWith = (versions: ReturnType<typeof version>[], branch?: string, managed = false) =>
   createApi('t', fakeFetch({
-    'GET /api/tasks/t1': { body: { task: task({ branch }), versions } },
+    'GET /api/tasks/t1': { body: { task: task({ branch, managed }), versions } },
+    'GET /api/tasks/t1/execution': { body: { execution: { status: 'waiting', stage: 'code', error: '' }, totals: { runs: 0, tokens: 0, nano_aiu: 0, estimated: false } } },
     'GET /api/tasks/t1/diff': { body: { branch: branch ?? '', files: ['a.go'], patch: '+a', truncated: false } },
   }))
 
@@ -51,5 +52,14 @@ describe('TaskDetail', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await userEvent.click(toggle)
     expect(screen.queryByText(/1 file changed/)).toBeNull()
+  })
+
+  it('offers publishing only for a managed task with a branch', async () => {
+    const { unmount } = render(<TaskDetail api={apiWith([], 'task/abc')} taskId="t1" refreshKey={0} onSelect={() => {}} />)
+    await screen.findByText('Branch: task/abc')
+    expect(screen.queryByRole('button', { name: 'Pull request' })).toBeNull()
+    unmount()
+    render(<TaskDetail api={apiWith([], 'task/abc', true)} taskId="t1" refreshKey={0} onSelect={() => {}} />)
+    expect(await screen.findByRole('button', { name: 'Pull request' })).toBeInTheDocument()
   })
 })

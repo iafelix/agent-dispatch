@@ -7,7 +7,7 @@ interface Props {
   onChanged: () => void
 }
 
-const emptyRepo: Repository = { id: '', name: '', path: '', base: 'main', model: '', review_model: '', verify: ['go', 'test', './...'], local_runs: false }
+const emptyRepo: Repository = { id: '', name: '', path: '', base: 'main', model: '', review_model: '', verify: ['go', 'test', './...'], local_runs: false, publish: false }
 
 export function RepositoryForm({ api, repositories, onChanged }: Props) {
   const [repo, setRepo] = useState(emptyRepo)
@@ -56,7 +56,7 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
         <section aria-labelledby="repository-preview-title">
           <h2 id="repository-preview-title">Repository preview</h2>
           <p>{preview.name}: {preview.path}</p>
-          <p className="hint">Base: {preview.base} · Local runs: {preview.local_runs ? 'enabled' : 'observe-only'}</p>
+          <p className="hint">Base: {preview.base} · Local runs: {preview.local_runs ? 'enabled' : 'observe-only'} · Pull requests: {preview.publish ? 'enabled' : 'disabled'}</p>
           <p className="hint">Verification arguments: {JSON.stringify(preview.verify)}</p>
           <p className="hint">Author: {preview.model || 'CLI default'} · Reviewer: {preview.review_model || 'required when creating a task'}</p>
           <p className="hint">Tracker writes remain disabled. Agents may edit only task worktrees after stage approval.</p>
@@ -90,6 +90,8 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
           <p className="hint">A JSON array executed directly, not through a shell.</p>
           <label><input type="checkbox" checked={repo.local_runs} onChange={(event) => setRepo({ ...repo, local_runs: event.target.checked })} /> Enable local agent runs</label>
           <p className="hint">Opt in explicitly. Stage approvals are still required; tracker writes remain off.</p>
+          <label><input type="checkbox" checked={repo.publish} onChange={(event) => setRepo({ ...repo, publish: event.target.checked })} /> Allow publishing pull requests</label>
+          <p className="hint">Opt in explicitly. Only the task branch is pushed, after you review and confirm each pull request.</p>
           <div className="actions"><button type="submit">Preview repository</button></div>
         </form>
       )}

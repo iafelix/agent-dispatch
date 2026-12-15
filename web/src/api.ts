@@ -19,6 +19,7 @@ export interface Repository {
   review_model: string
   verify: string[]
   local_runs: boolean
+  publish: boolean
 }
 
 export interface TaskInput {
@@ -100,6 +101,27 @@ export interface CodeDiff {
   truncated: boolean
 }
 
+export interface Publication {
+  task_id: string
+  code_version: number
+  branch: string
+  title: string
+  status: 'running' | 'done' | 'failed'
+  url?: string
+  error?: string
+}
+
+export interface PublishPreview {
+  task_id: string
+  code_version: number
+  branch: string
+  base: string
+  title: string
+  body: string
+  files: string[]
+  publication?: Publication
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -141,6 +163,9 @@ export function createApi(token: string, fetchFn: FetchFn = (input, init) => fet
     task: (id: string) => request<TaskDetail>('GET', `/api/tasks/${enc(id)}`),
     approvals: () => request<VersionRow[]>('GET', '/api/approvals'),
     codeDiff: (id: string) => request<CodeDiff>('GET', `/api/tasks/${enc(id)}/diff`),
+    publishPreview: (id: string) => request<PublishPreview>('GET', `/api/tasks/${enc(id)}/publish`),
+    publish: (id: string, codeVersion: number, title: string, body: string) =>
+      request<Publication>('POST', `/api/tasks/${enc(id)}/publish`, { code_version: codeVersion, title, body }),
     diff: (taskId: string, stage: Stage, v: number) => request<DiffResult>('GET', `${version(taskId, stage, v)}/diff`),
     approve: (taskId: string, stage: Stage, v: number) => request<unknown>('POST', `${version(taskId, stage, v)}/approve`),
     reject: (taskId: string, stage: Stage, v: number, reason: string) =>
