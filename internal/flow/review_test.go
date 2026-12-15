@@ -416,3 +416,147 @@ func TestIndependentReviewRequirementCannotBeRemovedFromIntake(t *testing.T) {
 		t.Fatalf("invalid intake started an agent: %+v %v", totals, err)
 	}
 }
+
+// fixAgent makes the fake agent answer a requested-changes code run with new content.
+func fixAgent(t *testing.T, record string) string {
+	t.Helper()
+	prompts := filepath.Join(filepath.Dir(record), "fix-prompts")
+	event := mustJSON(map[string]any{"type": "assistant.message", "data": map[string]string{"content": "fixed", "phase": "final_answer"}})
+	rewriteReviewer(t, record, "*) exec '", `*"Requested changes"*)
+  printf '%s\n' "$2" >> '`+prompts+`'
+  echo fixed > feature.txt
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--usage-output-file" ]; then
+      printf '%s' '{"modelMetrics":{"m":{"usage":{"inputTokens":10,"outputTokens":5}}}}' > "$2"
+    fi
+    shift
+  done
+  printf '%s\n' '`+event+`'
+  ;;
+*) exec '`)
+	return prompts
+}
+
+func reviewedTask(t *testing.T) (*Service, string, string) {
+	t.Helper()
+	service, id, record := reviewEnv(t, goodReview, "review-model")
+	if _, err := service.Store.DB.Exec(`UPDATE task_requests SET review_required=1 WHERE task_id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	approveCode(t, service, id)
+	if _, err := service.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return service, id, record
+}
+
+func TestRequestedReviewChangesRunAFixThenAnApprovedReReview(t *testing.T) {
+	service, id, record := reviewedTask(t)
+	prompts := fixAgent(t, record)
+	if err := service.Deps.Pipe.RequestChanges(id, pipeline.StageReview, 1, "user", "Use a clearer example"); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := service.Step(context.Background()); !ran || err != nil {
+		t.Fatalf("fix run failed: %v %v", ran, err)
+	}
+	body, err := os.ReadFile(prompts)
+	if err != nil || !strings.Contains(string(body), "Use a clearer example") || !strings.Contains(string(body), "Consider a clearer example") || !strings.Contains(string(body), "Approved design") {
+		t.Fatalf("fix prompt lacks the feedback or design: %s %v", body, err)
+	}
+	if execution, err := service.Store.Execution(id); err != nil || execution.Stage != "review" || execution.Status != "waiting" {
+		t.Fatalf("fixed code must wait for review: %+v %v", execution, err)
+	}
+	if ran, err := service.Step(context.Background()); ran || err != nil {
+		t.Fatalf("review ran before the fixed code was approved: %v %v", ran, err)
+	}
+	if err := service.Deps.Pipe.Approve(id, pipeline.StageCode, 2, "user"); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := service.Step(context.Background()); !ran || err != nil {
+		t.Fatalf("re-review failed: %v %v", ran, err)
+	}
+	review, err := service.Deps.Pipe.GetVersion(id, pipeline.StageReview, 2)
+	if err != nil || !strings.Contains(review.Output, `"code_version":2`) || review.ApprovedAt != "" {
+		t.Fatalf("re-review not pinned to the fixed code: %+v %v", review, err)
+	}
+	snapshot, err := service.Store.CodeSnapshot(id, 2)
+	if err != nil || !strings.Contains(snapshot.Patch, "fixed") {
+		t.Fatalf("fixed code has no evidence: %+v %v", snapshot, err)
+	}
+	if state, err := service.Deps.Pipe.State(id); err != nil || state != pipeline.StateReviewing {
+		t.Fatalf("state = %s %v", state, err)
+	}
+}
+
+func TestFixRunFailuresAreVisibleAndRetryRerunsTheFix(t *testing.T) {
+	service, id, record := reviewedTask(t)
+	fixAgent(t, record)
+	rewriteReviewer(t, record, "echo fixed > feature.txt", "echo fixed > feature.txt; trap 'exit 2' EXIT")
+	if err := service.Deps.Pipe.RequestChanges(id, pipeline.StageReview, 1, "user", "Use a clearer example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Step(context.Background()); err == nil {
+		t.Fatal("failed fix run hidden")
+	}
+	if execution, err := service.Store.Execution(id); err != nil || execution.Status != "failed" || execution.Stage != "code" {
+		t.Fatalf("failed fix must wait for a deliberate retry: %+v %v", execution, err)
+	}
+	rewriteReviewer(t, record, "; trap 'exit 2' EXIT", "")
+	if err := service.Store.RetryRequest(id); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := service.Step(context.Background()); !ran || err != nil {
+		t.Fatalf("retried fix failed: %v %v", ran, err)
+	}
+	if err := service.Deps.Pipe.Approve(id, pipeline.StageCode, 2, "user"); err != nil {
+		t.Fatalf("the retried fix did not produce the next code version: %v", err)
+	}
+}
+
+func TestChangesRequestedWithoutARequiredReviewNeverStartAFix(t *testing.T) {
+	service, id, record := reviewEnv(t, goodReview, "review-model")
+	fixAgent(t, record)
+	approveCode(t, service, id)
+	if _, err := service.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Deps.Pipe.RequestChanges(id, pipeline.StageReview, 1, "user", "Use a clearer example"); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := service.Step(context.Background()); ran || err != nil {
+		t.Fatalf("a task without a required reviewer started a fix: %v %v", ran, err)
+	}
+}
+
+func TestFixStartFailuresAreVisible(t *testing.T) {
+	for _, mode := range []string{"reopen", "versions"} {
+		t.Run(mode, func(t *testing.T) {
+			service, id, record := reviewedTask(t)
+			fixAgent(t, record)
+			if err := service.Deps.Pipe.RequestChanges(id, pipeline.StageReview, 1, "user", "Use a clearer example"); err != nil {
+				t.Fatal(err)
+			}
+			query := `UPDATE stage_versions SET version='x' WHERE stage='review'`
+			if mode == "reopen" {
+				query = `CREATE TRIGGER fail_reopen BEFORE UPDATE OF state ON tasks BEGIN SELECT RAISE(ABORT,'injected'); END`
+			}
+			if _, err := service.Store.DB.Exec(query); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Step(context.Background()); err == nil {
+				t.Fatal("fix start failure hidden")
+			}
+			if execution, err := service.Store.Execution(id); err != nil || execution.Status != "failed" {
+				t.Fatalf("fix start failure not recorded: %+v %v", execution, err)
+			}
+		})
+	}
+}
+
+func TestReviewFeedbackIsEmptyWithoutARequestedChange(t *testing.T) {
+	service, id, _ := reviewedTask(t)
+	feedback, err := reviewFeedback(service.Deps, store.Claim{TaskID: id, ReviewRequired: true})
+	if err != nil || feedback != "" {
+		t.Fatalf("feedback = %q, %v", feedback, err)
+	}
+}
