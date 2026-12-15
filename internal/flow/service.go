@@ -120,8 +120,13 @@ func (s *Service) execute(ctx context.Context, claim store.Claim) error {
 	if claim.ReviewRequired && strings.TrimSpace(input.ReviewModel) == "" {
 		return fmt.Errorf("%w: this task requires an independent reviewer model; restore it in intake and approve again", store.ErrInvalidInput)
 	}
-	req := Request{RepoPath: repo.Path, Base: repo.Base, Title: input.Title, Description: input.Description, Model: input.Model,
-		ReviewModel: input.ReviewModel, DesignTimeout: localDesignTimeout, CodeTimeout: localCodeTimeout}
+	designRole, codeRole, reviewRole := taskRoles(repo, input)
+	req := Request{
+		RepoPath: repo.Path, Base: repo.Base, Title: input.Title, Description: input.Description,
+		Model: input.Model, ReviewModel: reviewRole.Model,
+		DesignRole: designRole, CodeRole: codeRole, ReviewRole: reviewRole,
+		DesignTimeout: localDesignTimeout, CodeTimeout: localCodeTimeout,
+	}
 	d := s.Deps
 	d.Verify = repo.Verify
 	if claim.Stage == "design" {
@@ -131,6 +136,26 @@ func (s *Service) execute(ctx context.Context, claim store.Claim) error {
 		return s.review(ctx, d, req, claim)
 	}
 	return s.code(ctx, d, req, claim)
+}
+
+func taskRoles(repo store.Repository, input store.TaskInput) (store.AgentRole, store.AgentRole, store.AgentRole) {
+	designRole, codeRole, reviewRole := repo.Roles.Design, repo.Roles.Code, repo.Roles.Review
+	if input.DesignModel != "" {
+		designRole.Model = input.DesignModel
+	} else if input.Model != "" {
+		designRole.Model = input.Model
+	}
+	if input.CodeModel != "" {
+		codeRole.Model = input.CodeModel
+	} else if input.Model != "" {
+		codeRole.Model = input.Model
+	}
+	if input.ReviewModel != "" {
+		reviewRole.Model = input.ReviewModel
+	} else {
+		reviewRole.Model = ""
+	}
+	return designRole, codeRole, reviewRole
 }
 
 func (s *Service) design(ctx context.Context, d Deps, req Request, claim store.Claim) error {

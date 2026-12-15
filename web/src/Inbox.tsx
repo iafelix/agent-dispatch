@@ -11,8 +11,10 @@ interface Props {
 export function Inbox({ api, refreshKey, onSelect }: Props) {
   const approvals = useLoad(() => api.approvals(), [api, refreshKey])
   const tasks = useLoad(() => api.tasks(), [api, refreshKey])
-  const titles = new Map((tasks.data ?? []).map((t) => [t.id, t.title]))
-  const error = approvals.error ?? tasks.error
+  const repositories = useLoad(() => api.repositories(), [api, refreshKey])
+  const taskRows = new Map((tasks.data ?? []).map((task) => [task.id, task]))
+  const rolesByRepo = new Map((repositories.data ?? []).map((repo) => [repo.id, repo.roles]))
+  const error = approvals.error ?? tasks.error ?? repositories.error
 
   return (
     <section aria-labelledby="inbox-title">
@@ -23,7 +25,7 @@ export function Inbox({ api, refreshKey, onSelect }: Props) {
         {(approvals.data ?? []).map((v) => (
           <li key={`${v.task_id}/${v.stage}/${v.version}`}>
             <button type="button" onClick={() => onSelect(v.task_id, v.stage, v.version)}>
-              <ActorBadge actor={v.actor} /> <span className="stage">{v.stage}</span> v{v.version} · {titles.get(v.task_id) ?? v.task_id}
+              <ActorBadge actor={v.actor} roles={rolesByRepo.get(taskRows.get(v.task_id)?.repo_id ?? '')} /> <span className="stage">{v.stage}</span> v{v.version} · {taskRows.get(v.task_id)?.title ?? v.task_id}
             </button>
           </li>
         ))}

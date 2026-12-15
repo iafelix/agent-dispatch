@@ -179,7 +179,16 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 		if versions == nil {
 			versions = []pipeline.VersionRow{}
 		}
-		reply(w, http.StatusOK, map[string]any{"task": t, "versions": versions})
+		result := map[string]any{"task": t, "versions": versions}
+		if s.LocalStore != nil {
+			repo, err := s.LocalStore.Repository(t.RepoID)
+			if err != nil {
+				finishLocal(w, err, nil)
+				return
+			}
+			result["roles"] = repo.Roles
+		}
+		reply(w, http.StatusOK, result)
 		return
 	}
 	fail(w, http.StatusNotFound, "task not found")

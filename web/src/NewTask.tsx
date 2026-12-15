@@ -70,7 +70,7 @@ export function NewTask({ api, refreshKey, onChanged, onCreated }: Props) {
           <textarea id="task-description" maxLength={16000} value={description} disabled={busy} onChange={(event) => setDescription(event.target.value)} />
           <label htmlFor="task-model">Task model</label>
           <input id="task-model" maxLength={200} value={model} disabled={busy} onChange={(event) => setModel(event.target.value)} />
-          <p className="hint">Leave empty to use the registered repository's model or the CLI default.</p>
+          <p className="hint">Optional override for both design and code. Leave empty to use their configured role models.</p>
           <label htmlFor="task-review-model">Reviewer model</label>
           <input id="task-review-model" maxLength={200} value={reviewModel} disabled={busy} onChange={(event) => setReviewModel(event.target.value)} />
           <p className="hint">Required here or in the registration. Must differ from the actual author model reported by the CLI.</p>
@@ -84,7 +84,8 @@ export function NewTask({ api, refreshKey, onChanged, onCreated }: Props) {
           <p className="hint">Repository: {preview.repository.name} · Base: {preview.repository.base}</p>
           <p className="hint">Checkout: {preview.repository.path}</p>
           <p className="hint">Verification arguments: {JSON.stringify(preview.repository.verify)}</p>
-          <p className="hint">Author: {preview.input.model || 'CLI default'} · Reviewer: {preview.input.review_model}</p>
+          <p className="hint">Design: {preview.repository.roles.design.name} · {preview.input.design_model || 'CLI default'} · Code: {preview.repository.roles.code.name} · {preview.input.code_model || 'CLI default'}</p>
+          <p className="hint">Review: {preview.repository.roles.review.name} · {preview.input.review_model}</p>
           <p className="hint">Approve the code output to start review, then decide separately on its findings.</p>
           <p className="hint">Creating this task only creates an intake approval gate. No agent runs before approval.</p>
           <div className="actions">

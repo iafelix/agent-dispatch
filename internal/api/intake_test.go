@@ -202,13 +202,33 @@ func TestNewTasksRequireAReviewerAndPreviewResolvedModels(t *testing.T) {
 			}
 		}
 	}
-	repo.Model, repo.ReviewModel = "author-model", "review-model"
+	repo.Roles.Design.Model, repo.Roles.Code.Model, repo.Roles.Review.Model = "design-model", "author-model", "review-model"
 	if _, err := s.SaveRepository(repo); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(store.TaskInput{RepoID: repo.ID, Title: "Example"})
 	rec := f.do(t, "POST", "/api/tasks/preview", string(body), nil)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"review_model":"review-model"`) || !strings.Contains(rec.Body.String(), `"model":"author-model"`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"review_model":"review-model"`) ||
+		!strings.Contains(rec.Body.String(), `"design_model":"design-model"`) ||
+		!strings.Contains(rec.Body.String(), `"code_model":"author-model"`) ||
+		!strings.Contains(rec.Body.String(), `"name":"Mimir"`) {
 		t.Fatalf("model defaults missing: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLocalTaskDetailsIncludeConfiguredRoleMetadata(t *testing.T) {
+	f, s, repo := localFixture(t)
+	repo.Roles.Design.Name = "Planner"
+	repo.Roles.Design.Avatar = "freya"
+	if _, err := s.SaveRepository(repo); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.CreateRequest(store.TaskInput{RepoID: repo.ID, Title: "Example", ReviewModel: "review-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do(t, "GET", "/api/tasks/"+id, "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"Planner"`) || !strings.Contains(rec.Body.String(), `"avatar":"freya"`) || !strings.Contains(rec.Body.String(), `"roles"`) {
+		t.Fatalf("configured roles missing from task details: %d %s", rec.Code, rec.Body)
 	}
 }

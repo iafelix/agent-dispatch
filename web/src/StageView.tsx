@@ -72,7 +72,7 @@ export function StageView({ api, taskId, stage, version, refreshKey, onChanged }
   return (
     <section aria-labelledby="stage-title">
       <h2 id="stage-title">
-        <ActorBadge actor={row.actor} /> {stage} v{version}
+        <ActorBadge actor={row.actor} roles={detail.data?.roles} /> {stage} v{version}
       </h2>
       <ul className="badges">
         {row.stale && <li>Stale: an earlier stage changed. Rerun this stage.</li>}

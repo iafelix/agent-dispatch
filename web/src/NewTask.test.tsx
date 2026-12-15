@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { createApi } from './api'
 import { fakeFetch } from './fake-server'
 import { NewTask } from './NewTask'
+import { defaultRoles } from './roles'
 
-const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true, publish: false }
+const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', roles: defaultRoles, verify: ['true'], local_runs: true, publish: false }
 const input = { repo_id: 'r1', title: 'Small change', description: 'Write feature.txt', model: '', review_model: 'review-model' }
 
 it('previews a local task before creating it and opening the result', async () => {

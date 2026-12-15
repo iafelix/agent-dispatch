@@ -17,9 +17,23 @@ export interface Repository {
   base: string
   model: string
   review_model: string
+  roles: RoleSettings
   verify: string[]
   local_runs: boolean
   publish: boolean
+}
+
+export interface AgentRole {
+  name: string
+  avatar: string
+  model: string
+  prompt: string
+}
+
+export interface RoleSettings {
+  design: AgentRole
+  code: AgentRole
+  review: AgentRole
 }
 
 export interface TaskInput {
@@ -27,6 +41,8 @@ export interface TaskInput {
   title: string
   description: string
   model: string
+  design_model?: string
+  code_model?: string
   review_model: string
 }
 
@@ -78,6 +94,7 @@ export interface VersionRow {
 export interface TaskDetail {
   task: TaskRow
   versions: VersionRow[]
+  roles?: RoleSettings
 }
 
 export interface DiffOp {
