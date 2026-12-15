@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"time"
@@ -92,16 +93,18 @@ func serve(ctx context.Context, args []string, out io.Writer) error {
 	server.UI = webui.FS()
 	manager := worktree.New(*wtRoot)
 	server.Worktrees = manager
+	ctx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
 	srv := &http.Server{
-		Handler:           server.Handler(),
+		Handler: server.Handler(),
+		// Long-lived event streams must end before graceful shutdown can finish.
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: readHeaderTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
 	}
 	_, _ = fmt.Fprintf(out, "listening on http://%s\ntoken file: %s (send it as a bearer token)\n", ln.Addr(), filepath.Clean(*tokenFile))
 
-	ctx, stopServing := context.WithCancel(ctx)
-	defer stopServing()
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
 	records := runs.New(s.DB)

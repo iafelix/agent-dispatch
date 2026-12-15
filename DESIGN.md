@@ -94,6 +94,7 @@ Code runs in its task worktree and produces a deterministic verification/files s
 - On startup, runs left in `running` are marked `interrupted`. The worktree is kept and the UI offers Resume or Restart.
 - Run records keep the prompt, output, model, exit code, cost and the approver of each version, for audit and debugging.
 - Live updates come from a change log written by database triggers, so every process that changes the database is covered. Entries hold ids only, never stage output or logs, and are kept for seven days. The `/api/events` stream tails the log, and a client resumes with `Last-Event-ID`. It announces changes; the client refetches through the authenticated endpoints. Live agent output lines are not captured yet, because the engine returns output when a run ends.
+- HTTP request contexts inherit the server lifetime. Ctrl+C or a fatal local-worker error cancels open event streams before graceful shutdown waits for handlers, so an open browser does not consume the shutdown deadline.
 
 ## Standing rules enforced in code
 
