@@ -207,3 +207,28 @@ func TestRepositoryOptInAndExecutionRecovery(t *testing.T) {
 		t.Fatalf("execution=%+v err=%v", execution, err)
 	}
 }
+
+func TestReopenCodeOnlyReopensAReviewedTask(t *testing.T) {
+	s, repo := requestStore(t)
+	id, err := s.CreateRequest(TaskInput{RepoID: repo.ID, Title: "Example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		var v string
+		if err := s.DB.QueryRow(`SELECT state FROM tasks WHERE id=?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := state()
+	if err := s.ReopenCode(id); err != nil || state() != before {
+		t.Fatalf("reopened a task that was not reviewing: %s %v", state(), err)
+	}
+	if _, err := s.DB.Exec(`UPDATE tasks SET state='reviewing' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReopenCode(id); err != nil || state() != "planned" {
+		t.Fatalf("state=%s err=%v", state(), err)
+	}
+}

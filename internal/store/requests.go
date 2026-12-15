@@ -135,31 +135,43 @@ func (s *Store) ClaimRequest() (Claim, error) {
 	err := s.DB.QueryRow(`
 		WITH ready AS (
 		 SELECT r.task_id,
-		   CASE WHEN r.next_stage='code' AND (d.stale=1 OR d.changes_comment IS NOT NULL OR r.intake_version<>i.version) THEN 'design' ELSE r.next_stage END AS stage,
+		   CASE WHEN r.status='done' THEN 'code' WHEN r.next_stage='code' AND (d.stale=1 OR d.changes_comment IS NOT NULL OR r.intake_version<>i.version) THEN 'design' ELSE r.next_stage END AS stage,
 		   i.version AS intake, COALESCE(d.version,0) AS design, COALESCE(c.version,0) AS code
 		 FROM task_requests r JOIN tasks t ON t.id=r.task_id JOIN repos p ON p.id=t.repo_id
 		 JOIN stage_versions i ON i.task_id=t.id AND i.stage='intake' AND i.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='intake')
 		 LEFT JOIN stage_versions d ON d.task_id=t.id AND d.stage='design' AND d.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='design')
 		 LEFT JOIN stage_versions c ON c.task_id=t.id AND c.stage='code' AND c.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='code')
-		 WHERE r.status='waiting' AND t.state NOT IN ('blocked','failed','interrupted')
+		 LEFT JOIN stage_versions v ON v.task_id=t.id AND v.stage='review' AND v.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='review')
+		 WHERE t.state NOT IN ('blocked','failed','interrupted')
 		   AND json_extract(p.config,'$.local_runs')=1
 		   AND i.approved_at IS NOT NULL AND i.stale=0 AND i.rejected_at IS NULL AND i.changes_comment IS NULL
-		   AND ((r.next_stage IN ('design','code') AND
+		   AND ((r.status='waiting' AND ((r.next_stage IN ('design','code') AND
 		        (r.next_stage='design' OR d.stale=1 OR d.changes_comment IS NOT NULL OR r.intake_version<>i.version
 		        OR (d.approved_at IS NOT NULL AND d.rejected_at IS NULL)))
 		     OR (r.next_stage='review' AND r.intake_version=i.version AND r.design_version=d.version
 		        AND d.approved_at IS NOT NULL AND d.stale=0 AND d.rejected_at IS NULL AND d.changes_comment IS NULL
-		        AND c.approved_at IS NOT NULL AND c.stale=0 AND c.rejected_at IS NULL AND c.changes_comment IS NULL))
+		        AND c.approved_at IS NOT NULL AND c.stale=0 AND c.rejected_at IS NULL AND c.changes_comment IS NULL)))
+		     OR (r.status='done' AND r.next_stage='review' AND r.review_required=1
+		        AND r.intake_version=i.version AND r.design_version=d.version
+		        AND d.approved_at IS NOT NULL AND d.stale=0 AND d.rejected_at IS NULL AND d.changes_comment IS NULL
+		        AND c.approved_at IS NOT NULL AND c.stale=0 AND c.rejected_at IS NULL AND c.changes_comment IS NULL
+		        AND v.actor='tyr' AND v.changes_comment IS NOT NULL AND v.stale=0 AND v.rejected_at IS NULL))
 		 ORDER BY t.created_at,t.id LIMIT 1
 		)
 		UPDATE task_requests SET status='running',error='',
 		 next_stage=(SELECT stage FROM ready),intake_version=(SELECT intake FROM ready),design_version=(SELECT design FROM ready),code_version=(SELECT code FROM ready)
-		WHERE task_id=(SELECT task_id FROM ready) AND status='waiting'
+		WHERE task_id=(SELECT task_id FROM ready) AND status IN ('waiting','done')
 		RETURNING task_id,(SELECT repo_id FROM tasks WHERE id=task_requests.task_id),next_stage,intake_version,design_version,code_version,review_required`).Scan(&claim.TaskID, &claim.RepoID, &claim.Stage, &claim.IntakeVersion, &claim.DesignVersion, &claim.CodeVersion, &claim.ReviewRequired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Claim{}, ErrNotFound
 	}
 	return claim, err
+}
+
+// ReopenCode returns a reviewed task to the planned state so a fix run can start from it.
+func (s *Store) ReopenCode(id string) error {
+	_, err := s.DB.Exec(`UPDATE tasks SET state='planned' WHERE id=? AND state='reviewing'`, id)
+	return err
 }
 
 // FinishRequest records completion or a visible failure after the subprocess has ended.

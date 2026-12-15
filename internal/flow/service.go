@@ -169,6 +169,14 @@ func (s *Service) code(ctx context.Context, d Deps, req Request, claim store.Cla
 	if err != nil {
 		return err
 	}
+	if req.Feedback, err = reviewFeedback(d, claim); err != nil {
+		return err
+	}
+	if req.Feedback != "" {
+		if err := s.Store.ReopenCode(claim.TaskID); err != nil {
+			return err
+		}
+	}
 	if err := d.Pipe.Advance(claim.TaskID, pipeline.StatePlanned, pipeline.StateDesigned); err != nil {
 		return err
 	}
@@ -227,4 +235,25 @@ func (s *Service) code(ctx context.Context, d Deps, req Request, claim store.Cla
 		return s.Store.FinishRequest(claim.TaskID, "code", "done", "")
 	}
 	return s.Store.FinishRequest(claim.TaskID, "review", "waiting", "")
+}
+
+// reviewFeedback returns what started a fix round: the user's request on the latest review and its findings.
+func reviewFeedback(d Deps, claim store.Claim) (string, error) {
+	if !claim.ReviewRequired {
+		return "", nil
+	}
+	versions, err := d.Pipe.Versions(claim.TaskID)
+	if err != nil {
+		return "", err
+	}
+	var latest pipeline.VersionRow
+	for _, v := range versions {
+		if v.Stage == pipeline.StageReview && v.Version > latest.Version {
+			latest = v
+		}
+	}
+	if latest.ChangesComment == "" {
+		return "", nil
+	}
+	return mustJSON(map[string]string{"requested_changes": latest.ChangesComment, "review": latest.Output}), nil
 }
