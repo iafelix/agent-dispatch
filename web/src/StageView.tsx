@@ -4,6 +4,7 @@ import { CodeChanges } from './CodeChanges'
 import { DiffView } from './DiffView'
 import { ActorBadge } from './ActorBadge'
 import { useLoad } from './useLoad'
+import { ReviewFindings } from './ReviewFindings'
 
 interface Props {
   api: Api
@@ -81,6 +82,7 @@ export function StageView({ api, taskId, stage, version, refreshKey, onChanged }
         {row.edited_by && <li>Edited by {row.edited_by}</li>}
       </ul>
       {error !== null && <p role="alert" className="error">{error}</p>}
+      {stage === 'review' && row.actor === 'tyr' && <ReviewFindings output={row.output} />}
       {stage === 'code' && detail.data?.task.branch !== undefined && (
         <section aria-label="Code changes">
           <h3>Code changes</h3>

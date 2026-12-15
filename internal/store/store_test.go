@@ -21,8 +21,8 @@ func TestOpenAppliesMigrationsOnce(t *testing.T) {
 		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		if n != 7 {
-			t.Fatalf("applied migrations = %d, want 7", n)
+		if n != 8 {
+			t.Fatalf("applied migrations = %d, want 8", n)
 		}
 		s.Close()
 	}

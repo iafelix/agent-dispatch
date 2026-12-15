@@ -25,6 +25,22 @@ function setup(
 }
 
 describe('StageView', () => {
+  it('renders independent findings as text with model provenance and a human gate', async () => {
+    setup([version({ stage: 'review', actor: 'tyr', output: JSON.stringify({
+      summary: 'Requirements checked',
+      findings: [{ severity: 'high', file: 'main.go', line: 12, message: 'Keep <id> and https://example.org as text' }],
+      author_models: ['author-model'], reviewer_models: ['review-model'],
+      intake_version: 1, design_version: 2, code_version: 3,
+    }) })], {}, { body: diffResult({ stage: 'review' }) }, 'review')
+    expect(await screen.findByRole('heading', { name: 'Review findings' })).toBeInTheDocument()
+    expect(screen.getByText('Requirements checked')).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'main.go:12' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'Keep <id> and https://example.org as text' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('link')).toHaveLength(0)
+    expect(screen.getByText(/Reviewer: review-model/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+  })
+
   it('shows the diff summary and offers the four actions on the latest open version', async () => {
     setup([version()])
     expect(await screen.findByText(/\+1 −0 compared with nothing/)).toBeInTheDocument()

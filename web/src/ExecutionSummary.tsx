@@ -32,6 +32,7 @@ export function ExecutionSummary({ api, taskId, refreshKey, onChanged }: Props) 
     <section aria-label="Local execution">
       <p className="hint">Execution: {execution.status} · Stage: {execution.stage}</p>
       <p className="hint">Stages need fresh approvals and an enabled registration. Active inputs cannot be edited.</p>
+      {execution.stage === 'review' && execution.status === 'waiting' && <p className="hint">Approve the latest code output to start the independent reviewer. Its findings require separate approval.</p>}
       <p className="hint">{totals.runs} runs · {totals.tokens} tokens · {(totals.nano_aiu / 1e9).toFixed(3)} AI credits{totals.estimated && ' · estimated usage'}</p>
       {execution.error !== '' && <p role="alert" className="error">{execution.error}</p>}
       {error !== null && <p role="alert" className="error">{error}</p>}

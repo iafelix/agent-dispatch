@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -42,6 +43,7 @@ type Job struct {
 	AllowTools []string
 	DenyTools  []string
 	AllowURLs  []string
+	NoTools    bool
 }
 
 // Outcome is what the caller gets back from a run that started.
@@ -53,6 +55,7 @@ type Outcome struct {
 	Stdout    string
 	Answer    string
 	SessionID string
+	Models    []string
 }
 
 // Scheduler runs jobs under the budget guard with a bounded number in parallel.
@@ -112,7 +115,7 @@ func (s *Scheduler) execute(ctx context.Context, id int64, job Job) (Outcome, er
 		Command: s.cfg.Command,
 		Args: engine.CopilotArgs(engine.CopilotOptions{
 			Prompt: job.Prompt, Model: job.Model, MaxCredits: s.guard.RunCreditCap(), UsageFile: usageFile,
-			AllowTools: job.AllowTools, DenyTools: job.DenyTools, AllowURLs: job.AllowURLs,
+			AllowTools: job.AllowTools, DenyTools: job.DenyTools, AllowURLs: job.AllowURLs, NoTools: job.NoTools,
 		}),
 		Dir:      job.Dir,
 		KeepEnv:  s.cfg.KeepEnv,
@@ -124,14 +127,15 @@ func (s *Scheduler) execute(ctx context.Context, id int64, job Job) (Outcome, er
 		return s.fail(id, err)
 	}
 
-	out := Outcome{RunID: id, ExitCode: res.ExitCode, Stdout: res.Stdout, Status: statusOf(res), Usage: usageOf(usageFile, job, res)}
+	usage, models := usageOf(usageFile, job, res)
+	out := Outcome{RunID: id, ExitCode: res.ExitCode, Stdout: res.Stdout, Status: statusOf(res), Usage: usage, Models: models}
 	if a, err := engine.ParseCopilotAnswer(res.Stdout); err == nil {
 		out.Answer = a
 	}
 	if r, err := engine.ParseCopilotResult(res.Stdout); err == nil {
 		out.SessionID = r.SessionID
 	}
-	if err := s.runs.Finish(id, out.Status, out.ExitCode, out.Usage); err != nil {
+	if err := s.runs.Finish(id, out.Status, out.ExitCode, out.Usage, out.Models...); err != nil {
 		return out, err
 	}
 	return out, nil
@@ -174,22 +178,25 @@ func statusOf(res engine.Result) runs.Status {
 }
 
 // usageOf prefers what the engine reported and falls back to a labeled estimate.
-func usageOf(usageFile string, job Job, res engine.Result) runs.Usage {
+func usageOf(usageFile string, job Job, res engine.Result) (runs.Usage, []string) {
 	u, err := engine.ParseCopilotUsage(usageFile)
 	if err != nil {
 		return runs.Usage{
 			Input:     int64(len(job.Prompt) / charsPerToken),
 			Output:    int64(len(res.Stdout) / charsPerToken),
 			Estimated: true,
-		}
+		}, nil
 	}
 	out := runs.Usage{NanoAIU: u.NanoAIU, PremiumRequests: int64(u.PremiumRequests)}
-	for _, m := range u.Models {
+	models := make([]string, 0, len(u.Models))
+	for name, m := range u.Models {
+		models = append(models, name)
 		out.Input += int64(m.InputTokens)
 		out.Output += int64(m.OutputTokens)
 		out.CacheRead += int64(m.CacheReadTokens)
 		out.CacheWrite += int64(m.CacheWriteTokens)
 		out.Reasoning += int64(m.ReasoningTokens)
 	}
-	return out
+	sort.Strings(models)
+	return out, models
 }

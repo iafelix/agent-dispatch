@@ -52,6 +52,15 @@ func TestCopilotArgsAddsAllowRulesAndURLs(t *testing.T) {
 	}
 }
 
+func TestCopilotReasoningOnlyDisablesToolsAndInstructionLoading(t *testing.T) {
+	got := CopilotArgs(CopilotOptions{Prompt: "p", NoTools: true})
+	for _, flag := range []string{"--available-tools=", "--disable-builtin-mcps", "--no-custom-instructions", "--deny-tool=shell", "--deny-tool=read", "--deny-tool=write", "--deny-tool=url"} {
+		if !slices.Contains(got, flag) {
+			t.Errorf("reasoning-only run missing %s: %v", flag, got)
+		}
+	}
+}
+
 func TestCopilotArgsNeverAllowsEverything(t *testing.T) {
 	for _, a := range CopilotArgs(CopilotOptions{Prompt: "p", AllowTools: []string{"shell(go:*)"}}) {
 		if a == "--allow-all" || a == "--allow-all-tools" || a == "--allow-all-urls" || a == "--allow-all-paths" || a == "--yolo" {

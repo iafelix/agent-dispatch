@@ -26,8 +26,8 @@ afterEach(() => vi.unstubAllGlobals())
 describe('App', () => {
   it('creates a previewed task and opens its execution details', async () => {
     sessionStorage.setItem(TOKEN_KEY, 'stored')
-    const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', verify: ['true'], local_runs: true }
-    const input = { repo_id: 'r1', title: 'New example', description: '', model: '' }
+    const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true }
+    const input = { repo_id: 'r1', title: 'New example', description: '', model: '', review_model: 'review-model' }
     stubFetch({
       'GET /api/repos': { body: [repo] },
       'POST /api/tasks/preview': { body: { input, repository: repo } },

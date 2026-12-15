@@ -117,12 +117,18 @@ func (s *Service) execute(ctx context.Context, claim store.Claim) error {
 	if strings.TrimSpace(input.Title) == "" {
 		return fmt.Errorf("%w: intake title is required", store.ErrInvalidInput)
 	}
+	if claim.ReviewRequired && strings.TrimSpace(input.ReviewModel) == "" {
+		return fmt.Errorf("%w: this task requires an independent reviewer model; restore it in intake and approve again", store.ErrInvalidInput)
+	}
 	req := Request{RepoPath: repo.Path, Base: repo.Base, Title: input.Title, Description: input.Description, Model: input.Model,
-		DesignTimeout: localDesignTimeout, CodeTimeout: localCodeTimeout}
+		ReviewModel: input.ReviewModel, DesignTimeout: localDesignTimeout, CodeTimeout: localCodeTimeout}
 	d := s.Deps
 	d.Verify = repo.Verify
 	if claim.Stage == "design" {
 		return s.design(ctx, d, req, claim)
+	}
+	if claim.Stage == "review" {
+		return s.review(ctx, d, req, claim)
 	}
 	return s.code(ctx, d, req, claim)
 }
@@ -184,14 +190,41 @@ func (s *Service) code(ctx context.Context, d Deps, req Request, claim store.Cla
 	if err := runCode(ctx, d, req, claim.TaskID, design, &rep, io.Discard); err != nil {
 		return err
 	}
-	if _, err := d.Pipe.AddVersionBy(claim.TaskID, pipeline.StageReview, pipeline.ActorSystem, mustJSON(map[string]any{"files_changed": rep.Files, "verify_ok": rep.VerifyOK})); err != nil {
-		return err
+	if req.ReviewModel == "" {
+		if _, err := d.Pipe.AddVersionBy(claim.TaskID, pipeline.StageReview, pipeline.ActorSystem, mustJSON(map[string]any{"files_changed": rep.Files, "verify_ok": rep.VerifyOK})); err != nil {
+			return err
+		}
 	}
 	if !rep.VerifyOK {
 		return errors.New("verification failed; inspect the code diff and retry deliberately")
 	}
+	if req.ReviewModel != "" {
+		rep.AuthorModels, err = d.Runs.Models(claim.TaskID, "code")
+		if err != nil {
+			return err
+		}
+		if err := reportedModels(rep.AuthorModels); err != nil {
+			return fmt.Errorf("code author: %w", err)
+		}
+		diff, err := d.WT.Diff(ctx, rep.Worktree)
+		if err != nil {
+			return err
+		}
+		if diff.Truncated {
+			return errors.New("code diff exceeds the review size limit; split the task")
+		}
+		if err := s.Store.SaveCodeSnapshot(store.CodeSnapshot{
+			TaskID: claim.TaskID, CodeVersion: rep.CodeVersion, IntakeVersion: claim.IntakeVersion,
+			DesignVersion: claim.DesignVersion, AuthorModels: rep.AuthorModels, Patch: diff.Patch, VerifyOutput: rep.VerifyOutput,
+		}); err != nil {
+			return err
+		}
+	}
 	if err := d.Pipe.Advance(claim.TaskID, pipeline.StateRunning, pipeline.StateReviewing); err != nil {
 		return err
 	}
-	return s.Store.FinishRequest(claim.TaskID, "code", "done", "")
+	if req.ReviewModel == "" {
+		return s.Store.FinishRequest(claim.TaskID, "code", "done", "")
+	}
+	return s.Store.FinishRequest(claim.TaskID, "review", "waiting", "")
 }

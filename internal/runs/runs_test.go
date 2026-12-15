@@ -27,6 +27,43 @@ func newRuns(t *testing.T) (*Runs, string) {
 	return New(s.DB), task
 }
 
+func TestReportedModelsIncludeFailedCodeAttempts(t *testing.T) {
+	r, task := newRuns(t)
+	for _, model := range []string{"first-author", "second-author", "first-author"} {
+		id, err := r.Start(task, "code", "copilot", "requested-model")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Finish(id, StatusFailed, 1, Usage{}, model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	models, err := r.Models(task, "code")
+	if err != nil || len(models) != 2 || models[0] != "first-author" || models[1] != "second-author" {
+		t.Fatalf("author history: %v %v", models, err)
+	}
+	for _, body := range []string{"null", "[]", "{"} {
+		if _, err := r.db.Exec(`UPDATE runs SET reported_models=?`, body); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Models(task, "code"); err == nil {
+			t.Fatalf("unverifiable author history accepted: %s", body)
+		}
+	}
+	if _, err := r.db.Exec(`ALTER TABLE runs RENAME COLUMN reported_models TO previous_models; ALTER TABLE runs ADD COLUMN reported_models TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Models(task, "code"); err == nil {
+		t.Fatal("NULL model history accepted")
+	}
+	if err := r.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Models(task, "code"); err == nil {
+		t.Fatal("closed history store accepted")
+	}
+}
+
 func TestStartAndFinishRecordUsage(t *testing.T) {
 	r, task := newRuns(t)
 	id, err := r.Start(task, "design", "copilot", "example-model")

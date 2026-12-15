@@ -15,13 +15,14 @@ var (
 
 // Repository is an explicit opt-in for local work, not permission for tracker writes.
 type Repository struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Path      string   `json:"path"`
-	Base      string   `json:"base"`
-	Model     string   `json:"model"`
-	Verify    []string `json:"verify"`
-	LocalRuns bool     `json:"local_runs"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	Base        string   `json:"base"`
+	Model       string   `json:"model"`
+	ReviewModel string   `json:"review_model"`
+	Verify      []string `json:"verify"`
+	LocalRuns   bool     `json:"local_runs"`
 }
 
 // TaskInput is previewed by the user before it is persisted as intake output.
@@ -30,6 +31,7 @@ type TaskInput struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	Model       string `json:"model"`
+	ReviewModel string `json:"review_model"`
 }
 
 // Execution exposes local execution status without exposing executable paths.
@@ -41,11 +43,13 @@ type Execution struct {
 
 // Claim pins the versions a local stage is allowed to consume.
 type Claim struct {
-	TaskID        string
-	RepoID        string
-	Stage         string
-	IntakeVersion int
-	DesignVersion int
+	TaskID         string
+	RepoID         string
+	Stage          string
+	IntakeVersion  int
+	DesignVersion  int
+	CodeVersion    int
+	ReviewRequired bool
 }
 
 // SaveRepository creates or updates a registration, but never during an active run.
@@ -119,7 +123,7 @@ func (s *Store) CreateRequest(input TaskInput) (string, error) {
 	if _, err := tx.Exec(`INSERT INTO stage_versions(task_id,stage,version,actor,output) VALUES(?,'intake',1,'user',?)`, id, string(body)); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO task_requests(task_id) VALUES(?)`, id); err != nil {
+	if _, err := tx.Exec(`INSERT INTO task_requests(task_id,review_required) VALUES(?,?)`, id, strings.TrimSpace(input.ReviewModel) != ""); err != nil {
 		return "", err
 	}
 	return id, tx.Commit()
@@ -132,21 +136,26 @@ func (s *Store) ClaimRequest() (Claim, error) {
 		WITH ready AS (
 		 SELECT r.task_id,
 		   CASE WHEN r.next_stage='code' AND (d.stale=1 OR d.changes_comment IS NOT NULL OR r.intake_version<>i.version) THEN 'design' ELSE r.next_stage END AS stage,
-		   i.version AS intake, COALESCE(d.version,0) AS design
+		   i.version AS intake, COALESCE(d.version,0) AS design, COALESCE(c.version,0) AS code
 		 FROM task_requests r JOIN tasks t ON t.id=r.task_id JOIN repos p ON p.id=t.repo_id
 		 JOIN stage_versions i ON i.task_id=t.id AND i.stage='intake' AND i.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='intake')
 		 LEFT JOIN stage_versions d ON d.task_id=t.id AND d.stage='design' AND d.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='design')
+		 LEFT JOIN stage_versions c ON c.task_id=t.id AND c.stage='code' AND c.version=(SELECT MAX(version) FROM stage_versions WHERE task_id=t.id AND stage='code')
 		 WHERE r.status='waiting' AND t.state NOT IN ('blocked','failed','interrupted')
 		   AND json_extract(p.config,'$.local_runs')=1
 		   AND i.approved_at IS NOT NULL AND i.stale=0 AND i.rejected_at IS NULL AND i.changes_comment IS NULL
-		   AND (r.next_stage='design' OR d.stale=1 OR d.changes_comment IS NOT NULL OR r.intake_version<>i.version
-		        OR (d.approved_at IS NOT NULL AND d.rejected_at IS NULL))
+		   AND ((r.next_stage IN ('design','code') AND
+		        (r.next_stage='design' OR d.stale=1 OR d.changes_comment IS NOT NULL OR r.intake_version<>i.version
+		        OR (d.approved_at IS NOT NULL AND d.rejected_at IS NULL)))
+		     OR (r.next_stage='review' AND r.intake_version=i.version AND r.design_version=d.version
+		        AND d.approved_at IS NOT NULL AND d.stale=0 AND d.rejected_at IS NULL AND d.changes_comment IS NULL
+		        AND c.approved_at IS NOT NULL AND c.stale=0 AND c.rejected_at IS NULL AND c.changes_comment IS NULL))
 		 ORDER BY t.created_at,t.id LIMIT 1
 		)
 		UPDATE task_requests SET status='running',error='',
-		 next_stage=(SELECT stage FROM ready),intake_version=(SELECT intake FROM ready),design_version=(SELECT design FROM ready)
+		 next_stage=(SELECT stage FROM ready),intake_version=(SELECT intake FROM ready),design_version=(SELECT design FROM ready),code_version=(SELECT code FROM ready)
 		WHERE task_id=(SELECT task_id FROM ready) AND status='waiting'
-		RETURNING task_id,(SELECT repo_id FROM tasks WHERE id=task_requests.task_id),next_stage,intake_version,design_version`).Scan(&claim.TaskID, &claim.RepoID, &claim.Stage, &claim.IntakeVersion, &claim.DesignVersion)
+		RETURNING task_id,(SELECT repo_id FROM tasks WHERE id=task_requests.task_id),next_stage,intake_version,design_version,code_version,review_required`).Scan(&claim.TaskID, &claim.RepoID, &claim.Stage, &claim.IntakeVersion, &claim.DesignVersion, &claim.CodeVersion, &claim.ReviewRequired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Claim{}, ErrNotFound
 	}
@@ -189,7 +198,7 @@ func (s *Store) RetryRequest(id string) error {
 		}
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE tasks SET state=CASE WHEN (SELECT next_stage FROM task_requests WHERE task_id=?)='design' THEN 'sized' ELSE 'planned' END WHERE id=?`, id, id); err != nil {
+	if _, err := tx.Exec(`UPDATE tasks SET state=CASE (SELECT next_stage FROM task_requests WHERE task_id=?) WHEN 'design' THEN 'sized' WHEN 'review' THEN 'reviewing' ELSE 'planned' END WHERE id=?`, id, id); err != nil {
 		return err
 	}
 	return tx.Commit()

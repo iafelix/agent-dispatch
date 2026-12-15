@@ -47,6 +47,7 @@ const (
 	ActorMimir  = "mimir"
 	ActorCoder  = "coder"
 	ActorSystem = "system"
+	ActorTyr    = "tyr"
 )
 
 var stageOrder = []Stage{StageIntake, StageDesign, StageCode, StageReview}

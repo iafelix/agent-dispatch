@@ -4,8 +4,8 @@ import { createApi } from './api'
 import { fakeFetch } from './fake-server'
 import { NewTask } from './NewTask'
 
-const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', verify: ['true'], local_runs: true }
-const input = { repo_id: 'r1', title: 'Small change', description: 'Write feature.txt', model: '' }
+const repo = { id: 'r1', name: 'example', path: '/example/repo', base: 'main', model: '', review_model: 'review-model', verify: ['true'], local_runs: true }
+const input = { repo_id: 'r1', title: 'Small change', description: 'Write feature.txt', model: '', review_model: 'review-model' }
 
 it('previews a local task before creating it and opening the result', async () => {
   const fetchFn = fakeFetch({
@@ -55,6 +55,7 @@ it('keeps task edits when going back and surfaces preview and creation failures'
   await userEvent.selectOptions(screen.getByLabelText('Repository'), 'r1')
   await userEvent.type(screen.getByLabelText('Task title'), input.title)
   await userEvent.type(screen.getByLabelText('Task model'), 'example-model')
+  await userEvent.type(screen.getByLabelText('Reviewer model'), 'other-model')
   await userEvent.click(screen.getByRole('button', { name: 'Preview task' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Preview rejected')
   await userEvent.click(screen.getByRole('button', { name: 'Preview task' }))
