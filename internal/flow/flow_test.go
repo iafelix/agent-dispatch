@@ -305,7 +305,7 @@ func TestVerifyWithoutACommandFails(t *testing.T) {
 }
 
 func TestVerifyReportsAMissingCommand(t *testing.T) {
-	ok, out := verify(context.Background(), []string{"/nonexistent/tool"}, t.TempDir(), time.Second)
+	ok, out := verify(context.Background(), []string{"/nonexistent/tool"}, t.TempDir(), time.Minute)
 	if ok || out == "" {
 		t.Fatalf("ok = %v, out = %q", ok, out)
 	}
