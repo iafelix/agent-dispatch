@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App, { TOKEN_KEY } from './App'
 import { fakeFetch } from './fake-server'
@@ -119,7 +119,7 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('button', { name: /intake v1/ })
     const before = fetchFn.mock.calls.length
-    push({ id: '9', kind: 'version.created', data: '{}' })
+    await act(async () => push({ id: '9', kind: 'version.created', data: '{}' }))
     await waitFor(() => expect(fetchFn.mock.calls.length).toBeGreaterThan(before))
   })
 })
