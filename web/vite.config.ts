@@ -23,6 +23,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    maxWorkers: 2,
+    pool: 'vmThreads',
     setupFiles: ['./src/test-setup.ts'],
     coverage: {
       provider: 'v8',
