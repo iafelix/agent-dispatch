@@ -5,7 +5,11 @@ cd "$(dirname "$0")"
 pidfile=data/dispatch.pid
 [ -f "$pidfile" ] || { echo "dispatch is not running (no $pidfile)."; exit 0; }
 pid=$(cat "$pidfile")
-if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! ps -p "$pid" -o command= 2>/dev/null | grep -q 'dispatch.*serve'; then
+command_line=
+if [[ "$pid" =~ ^[0-9]+$ ]]; then
+  command_line=$(ps -p "$pid" -o command= 2>/dev/null || true)
+fi
+if [[ "$command_line" != *dispatch*serve* ]]; then
   rm -f "$pidfile"
   echo "dispatch is not running (stale $pidfile removed)."
   exit 0
