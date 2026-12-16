@@ -51,6 +51,8 @@ it('edits role names, avatars, models, and instructions and saves them in the pr
   await userEvent.type(screen.getByLabelText('Design role instructions'), 'Focus on small interfaces.')
   await userEvent.click(screen.getByRole('button', { name: 'Preview repository' }))
   expect(screen.getByText(/Design role: Planner · design-model · avatar freya/)).toBeInTheDocument()
+  expect(screen.getByText('Design role instructions: Focus on small interfaces.')).toBeInTheDocument()
+  expect(screen.getByText('Code role instructions: none')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Confirm repository' }))
   expect(save).toHaveBeenCalledWith(expect.objectContaining({
     roles: expect.objectContaining({
