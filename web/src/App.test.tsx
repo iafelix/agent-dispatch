@@ -49,6 +49,20 @@ describe('App', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Retry stage' }))
     expect(await screen.findByText(/Execution: failed/)).toBeInTheDocument()
   })
+  it('opens agent settings from the Agents tab', async () => {
+    sessionStorage.setItem(TOKEN_KEY, 'stored')
+    stubFetch({ 'GET /api/repos': { body: [] } })
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: 'Agents' }))
+    expect(await screen.findByLabelText('Design role name')).toHaveValue('Mimir')
+  })
+  it('shows an error when agent settings cannot load', async () => {
+    sessionStorage.setItem(TOKEN_KEY, 'stored')
+    stubFetch({ 'GET /api/repos': { status: 500, body: { error: 'Repos failed' } } })
+    render(<App />)
+    await userEvent.click(screen.getByRole('button', { name: 'Agents' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Repos failed')
+  })
   it('asks for the token first and keeps it for this tab only', async () => {
     stubFetch()
     render(<App />)
