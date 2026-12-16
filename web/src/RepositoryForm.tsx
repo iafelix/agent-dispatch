@@ -73,7 +73,12 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
           <ul className="list">
             {roleStages.map(({ id, title }) => {
               const role = preview.roles[id]
-              return <li key={id}>{title}: {role.name} · {role.model || 'CLI default'} · avatar {role.avatar || 'none'}</li>
+              return (
+                <li key={id}>
+                  <p>{title}: {role.name} · {role.model || 'CLI default'} · avatar {role.avatar || 'none'}</p>
+                  <p className="hint">{`${title} instructions: ${role.prompt || 'none'}`}</p>
+                </li>
+              )
             })}
           </ul>
           <p className="hint">Tracker writes remain disabled. Agents may edit only task worktrees after stage approval.</p>
