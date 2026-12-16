@@ -14,6 +14,9 @@ printf '%s\0' "$tool" "$PWD" "$#" "$@" >> "$COMMAND_LOG"
 case "$tool $*" in
   "${FAIL_COMMAND:-never}"*) exit 23 ;;
 esac
+if [ "$tool" = dispatch ] && [ -n "${DISPATCH_HOLD:-}" ]; then
+  sleep 30
+fi
 if [ "$tool" = git ]; then
   case "$1" in
     status) printf '%s' "${GIT_DIRTY:-}" ;;
@@ -62,7 +65,7 @@ class StartTests(unittest.TestCase):
 
     def run_start(self, *args, **env):
         return subprocess.run(
-            ["/bin/bash", str(self.root / "start.sh"), *args],
+            ["/bin/bash", str(self.root / "start.sh"), "--foreground", *args],
             cwd=self.temp.name,
             env={**self.env, **env},
             text=True,
@@ -93,7 +96,7 @@ class StartTests(unittest.TestCase):
         self.assertIn(("go", ["test", "-race", "./..."]), calls)
         self.assertIn(("go", ["vet", "./..."]), calls)
         self.assertIn(("golangci-lint", ["run", "./..."]), calls)
-        self.assertIn(("shellcheck", ["start.sh"]), calls)
+        self.assertIn(("shellcheck", ["start.sh", "stop.sh"]), calls)
         build = next(i for i, (tool, args) in enumerate(calls) if tool == "go" and args[0] == "build")
         self.assertLess(calls.index(("npm", ["run", "build"])), build)
         self.assertIn("-X main.version=v0.0.0+source.abcdef123456", calls[build][1])
@@ -139,6 +142,45 @@ class StartTests(unittest.TestCase):
         self.assertNotIn(("npm", ["test"]), calls)
         self.assertNotIn(("golangci-lint", ["run", "./..."]), calls)
         self.assertEqual(calls[-1], ("dispatch", ["serve", "--no-self-update"]))
+
+    def run_background(self, *args):
+        return subprocess.run(
+            ["/bin/bash", str(self.root / "start.sh"), *args],
+            cwd=self.temp.name,
+            env={**self.env, "SKIP_TESTS": "1", "DISPATCH_HOLD": "1"},
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+
+    def test_default_runs_in_background_with_pidfile_and_log(self):
+        result = self.run_background("--addr", "127.0.0.1:7898")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("./stop.sh", result.stdout)
+        pid = (self.root / "data" / "dispatch.pid").read_text().strip()
+        self.assertTrue(pid.isdigit())
+        self.addCleanup(os.kill, int(pid), 15)
+        again = self.run_background()
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("already running", again.stderr)
+        self.assertTrue((self.root / "data" / "dispatch.log").exists())
+        self.assertEqual(self.commands()[-1][1], ["serve", "--addr", "127.0.0.1:7898"])
+
+    def test_conflicting_flags_are_rejected(self):
+        result = self.run_background("--foreground", "--logs")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot be combined", result.stderr)
+
+    def test_stop_without_server_is_a_noop_and_clears_stale_pidfile(self):
+        shutil.copyfile(ROOT / "stop.sh", self.root / "stop.sh")
+        (self.root / "data").mkdir()
+        pidfile = self.root / "data" / "dispatch.pid"
+        pidfile.write_text("999999\n")
+        result = subprocess.run(["/bin/bash", str(self.root / "stop.sh")], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not running", result.stdout)
+        self.assertFalse(pidfile.exists())
 
     def test_missing_tool_has_actionable_error(self):
         (self.tools / "golangci-lint").unlink()
