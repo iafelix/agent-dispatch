@@ -10,9 +10,9 @@ interface Props {
 
 const emptyRepo: Repository = { id: '', name: '', path: '', base: 'main', model: '', review_model: '', roles: defaultRoles, verify: ['go', 'test', './...'], local_runs: false, publish: false }
 const roleStages = [
-  { id: 'design', title: 'Design role' },
-  { id: 'code', title: 'Code role' },
-  { id: 'review', title: 'Review role' },
+  { id: 'design', title: 'Design role', builtIn: 'design the task from the repository without editing files' },
+  { id: 'code', title: 'Code role', builtIn: 'implement the approved design, tests first, without committing or pushing' },
+  { id: 'review', title: 'Review role', builtIn: 'review the diff against the design and task, read-only' },
 ] as const
 
 export function RepositoryForm({ api, repositories, onChanged }: Props) {
@@ -105,7 +105,7 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
           <input id="repo-base" required value={repo.base} onChange={(event) => setRepo({ ...repo, base: event.target.value })} />
           <h3>Workflow roles</h3>
           <p className="hint">These roles run design, code, and review. Tool access and approval gates are fixed by the app.</p>
-          {roleStages.map(({ id, title }) => {
+          {roleStages.map(({ id, title, builtIn }) => {
             const role = repo.roles[id]
             return (
               <fieldset key={id}>
@@ -118,10 +118,10 @@ export function RepositoryForm({ api, repositories, onChanged }: Props) {
                 </select>
                 {avatarImages[role.avatar] !== undefined && <img className="avatar" src={avatarImages[role.avatar]} alt={`${role.name} avatar preview`} width={32} height={32} />}
                 <label htmlFor={`${id}-role-model`}>{title} model</label>
-                <input id={`${id}-role-model`} maxLength={200} value={role.model} onChange={(event) => updateRole(id, 'model', event.target.value)} />
+                <input id={`${id}-role-model`} maxLength={200} placeholder={id === 'review' ? 'Required before a task can run' : 'Copilot CLI default'} value={role.model} onChange={(event) => updateRole(id, 'model', event.target.value)} />
                 <p className="hint">{id === 'review' ? 'Required before a task can run; you can also set it per task. It must differ from the code author model.' : 'Leave empty to use the Copilot CLI default.'}</p>
                 <label htmlFor={`${id}-role-prompt`}>{title} instructions</label>
-                <textarea id={`${id}-role-prompt`} maxLength={4000} value={role.prompt} onChange={(event) => updateRole(id, 'prompt', event.target.value)} />
+                <textarea id={`${id}-role-prompt`} maxLength={4000} placeholder={`Built in: ${builtIn}. Anything you add here is appended to that.`} value={role.prompt} onChange={(event) => updateRole(id, 'prompt', event.target.value)} />
               </fieldset>
             )
           })}
