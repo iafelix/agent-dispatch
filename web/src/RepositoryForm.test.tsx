@@ -37,6 +37,15 @@ it('opens on the first registered repository with its saved role settings', () =
   expect(screen.getByLabelText('Design role instructions')).toHaveValue('Saved instructions.')
 })
 
+it('shows what applies when a role model or instructions are left empty', () => {
+  render(<RepositoryForm api={createApi('t', fakeFetch({}))} repositories={[]} onChanged={vi.fn()} />)
+  expect(screen.getByLabelText('Design role model')).toHaveAttribute('placeholder', 'Copilot CLI default')
+  expect(screen.getByLabelText('Review role model')).toHaveAttribute('placeholder', 'Required before a task can run')
+  expect(screen.getByLabelText('Design role instructions')).toHaveAttribute('placeholder', expect.stringContaining('Built in: design the task'))
+  expect(screen.getByLabelText('Code role instructions')).toHaveAttribute('placeholder', expect.stringContaining('Built in: implement the approved design'))
+  expect(screen.getByLabelText('Review role instructions')).toHaveAttribute('placeholder', expect.stringContaining('Built in: review the diff'))
+})
+
 it('edits role names, avatars, models, and instructions and saves them in the previewed registration', async () => {
   const save = vi.fn((body: unknown) => ({ body }))
   const api = createApi('t', fakeFetch({ 'POST /api/repos': save }))
