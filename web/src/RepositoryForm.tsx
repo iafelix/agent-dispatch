@@ -16,8 +16,10 @@ const roleStages = [
 ] as const
 
 export function RepositoryForm({ api, repositories, onChanged }: Props) {
-  const [repo, setRepo] = useState(emptyRepo)
-  const [verify, setVerify] = useState(JSON.stringify(emptyRepo.verify))
+  // Start on a registered repository so its saved role models and instructions are visible.
+  const initial = repositories[0] ?? emptyRepo
+  const [repo, setRepo] = useState(initial)
+  const [verify, setVerify] = useState(JSON.stringify(initial.verify))
   const [preview, setPreview] = useState<Repository | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

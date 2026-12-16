@@ -29,6 +29,14 @@ it('edits an existing registration, explicitly enables runs, previews, and repor
   expect(screen.getByLabelText('Repository name')).toHaveValue('')
 })
 
+it('opens on the first registered repository with its saved role settings', () => {
+  const saved = { ...repo, roles: { ...defaultRoles, design: { ...defaultRoles.design, model: 'saved-model', prompt: 'Saved instructions.' } } }
+  render(<RepositoryForm api={createApi('t', fakeFetch({}))} repositories={[saved]} onChanged={vi.fn()} />)
+  expect(screen.getByLabelText('Registration')).toHaveValue('r1')
+  expect(screen.getByLabelText('Design role model')).toHaveValue('saved-model')
+  expect(screen.getByLabelText('Design role instructions')).toHaveValue('Saved instructions.')
+})
+
 it('edits role names, avatars, models, and instructions and saves them in the previewed registration', async () => {
   const save = vi.fn((body: unknown) => ({ body }))
   const api = createApi('t', fakeFetch({ 'POST /api/repos': save }))
