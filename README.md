@@ -21,9 +21,12 @@ From a checkout, build, check, and start everything with one command:
 ```bash
 ./start.sh
 ./start.sh --addr 127.0.0.1:7898  # forward any dispatch serve flags
+./start.sh --logs                # start, then follow the log (Ctrl-C leaves the server running)
+./start.sh --foreground          # keep the server attached to this terminal
+./stop.sh                        # stop the background server
 ```
 
-The launcher needs Go, Node.js/npm, Git, Python 3, golangci-lint, and ShellCheck. It installs the locked web dependencies, runs the web lint, typecheck, tests and build, then Go vet, race tests, lint, ShellCheck and the launcher tests before building `./dispatch`. A failed check or build stops startup and leaves the previous binary intact. The server runs in the foreground; use Ctrl-C to stop it. It does not stop an existing server or install a background service.
+The launcher needs Go, Node.js/npm, Git, Python 3, golangci-lint, and ShellCheck. It installs the locked web dependencies, runs the web lint, typecheck, tests and build, then Go vet, race tests, lint, ShellCheck and the launcher tests before building `./dispatch`. A failed check or build stops startup and leaves the previous binary intact. By default the server runs in the background with its PID in `data/dispatch.pid` and its log in `data/dispatch.log` (`tail -f data/dispatch.log` follows it later); the launcher refuses to start a second one and does not install a service. With `--foreground` it stays attached and Ctrl-C stops it.
 
 Clean checkout builds check for newer signed releases using the existing `gh` CLI login. Their version is the highest reachable stable tag plus `+source.<commit>` (or `v0.0.0+source.<commit>` before the first release), so they never update to that baseline or an older release. Dirty checkouts build as `dev` and skip self-update to preserve local edits. Use `./start.sh --no-self-update` to opt out, or `SKIP_TESTS=1 ./start.sh` to explicitly skip tests, vet and lint while still building the UI and binary. The launcher never pulls Git changes or publishes a release. Before the first release, a failed release check warns and continues to serve locally.
 
