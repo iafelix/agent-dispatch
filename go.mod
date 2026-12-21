@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.1
-	github.com/theupdateframework/go-tuf/v2 v2.4.2
+	github.com/theupdateframework/go-tuf/v2 v2.6.0
 	modernc.org/sqlite v1.64.0
 )
 
